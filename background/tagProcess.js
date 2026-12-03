@@ -73,6 +73,7 @@ import * as utils from './utils.js';
  */
 /** [Manual edit] Định nghĩa/chú thích parsedDataFormat.tagOverrideControls 
  * Là danh sách các biến CSS trong segmentSubCss và lineSubCss mà tagProcess có thể ghi đè.
+ * Quy tắc dựa theo trong segmentSubCss và lineSubCss (đọc parser.js)
  * @typedef {{
  * left?: number, // \pos, \move điều khiển vị trí (đv cqw)
  * top?: number, // \pos, \move điều khiển vị trí (đv cqh)
@@ -180,10 +181,6 @@ const TAG_KEYS = [
 ].join('|');
 /** [arena.ai] Regex dùng chung: `\key` + toàn bộ phần còn lại. Không có `g` nên không giữ state. */
 const TAG_TOKEN_RE = new RegExp(`^\\\\(${TAG_KEYS})([\\s\\S]*)$`);
-
-// to-do: chèn hàm tách tag từ dạng \<key><value> thành object/array chứa key và value 
-// bằng regex, chung cho tất cả các hàm (đầu vào type parsedDataFormat.baseRawTag)
-// -> check hàm này
 /** [arena.ai] Tách một tag raw thành { key, value }.
  *
  * Dùng chung cho mọi hàm apply của tagProcess: mỗi hàm chỉ cần xét `key` thay vì
@@ -304,7 +301,7 @@ function applySegmentLevelTransformableTags(tag, context, styleRef) {
 	
 
 	// Font size gốc của style — mốc cho cả nhánh reset lẫn nhánh tương đối.
-	const styleFontSize = Number(styleRef.segmentSub?.['--font-size']);
+	const styleFontSize = Number(styleRef.segmentSub['--font-size']);
 	// 4. Đoạn áp dụng với tag \fs: value trống = reset; value = áp;
 	// +value = nhân (10+value)*10%; -value = nhân (10-value)*10% (từ -10 thì bỏ qua)
 	// Chú ý: +-value là nhân với giá trị gần nhất

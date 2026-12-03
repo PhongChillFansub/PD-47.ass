@@ -187,10 +187,11 @@ const REQUIRED_STYLE_KEYS = Object.keys(FALLBACK_DEFAULT_STYLE);
 /** LogPrefix của parser (utils.logger đã tự thêm "[PD-47.ass] " nên chỉ cần "parser:"). */
 const parserLogPrefix = "parser:";
 
+// to-do: sửa hàm styleForLine này để styleRef trong tagProcess là dạng styleCss chứ ko phải style
 /** [arena.ai] Lấy style ĐÃ CHUẨN HÓA của 1 dòng Dialogue (lookup theo orgline.style — tên style)
  * trong parsedData.styles. Dùng làm styleRef cho classify() (base style cho \r / \fn rỗng...).
  * Không tìm thấy (thiếu style, name rỗng lạ, style lỗi bị loại khi push) → fallback
- * FALLBACK_DEFAULT_STYLE (const frozen — chỉ đọc, an toàn chia sẻ). @type {function}
+ * FALLBACK_DEFAULT_STYLE (const frozen — chỉ đọc, an toàn chia sẻ).
  * @param {Object} orgline Dòng Dialogue đã parse (có trường style = tên style).
  * @param {parsedDataFormat.global} parsedData parsedData đang xây (styles đã push từ [V4+ Styles]).
  * @returns {parsedDataFormat.style} Style chuẩn của dòng (hoặc fallback).
@@ -578,7 +579,7 @@ function styleToCss (style, info = {}) {
 		'--shadow-x': style.shadow,
 		'--shadow-y': style.shadow,
 		/** style ban đầu không có giá trị blur, chỉ có khi dùng \blur. */
-		'--blur': '0px', 
+		'--blur': 0, 
 		/** Khi override, gọi --shadow-x, --shadow-y, --blur, --color4.
 		 * 
 		 * Nếu transform thì đưa nguyên cụm var() vào string (chấp nhận loại bỏ khả năng filter: none)
@@ -586,7 +587,6 @@ function styleToCss (style, info = {}) {
 		filter: utils.shadBlurToCss(
 			style.shadow,
 			style.shadow,
-			0,
 			info.PlayResX,
 			info.PlayResY,
 			info.LayoutResX,
