@@ -724,6 +724,12 @@ export function parser(doStripTags = false, rawText) {
 	let stylesSectionSeen = false;
 	/** Đang ở trong một section [Events] đứng TRƯỚC [V4+ Styles] → bỏ toàn bộ nội dung section đó. */
 	let skipEventsSection = false;
+	/** Đã cảnh báo section [Events] thiếu dòng Format: chưa (tránh spam mỗi dòng Dialogue). */
+	let missingEventFormatWarned = false;
+	/** Tham chiếu dòng Dialogue mới nhất (biến cục bộ, không gắn lên parsedData) để ghép dòng bị ngắt (#a2).
+	 * @type {parsedDataFormat.event|null}
+	 */
+	let lastRawDialogue = null;
 	/** Danh sách tên trường của section styles theo đúng thứ tự trong dòng Format.
 	 * @type {string[]}
 	 */
@@ -770,6 +776,8 @@ export function parser(doStripTags = false, rawText) {
 			if (skipEventsSection) {
 				utils.warn(`${parserLogPrefix} [Events] đứng trước [V4+ Styles] — bỏ qua section Events này (file không theo chuẩn Aegisub).`);
 			}
+			if (nextSection === '[Events]') missingEventFormatWarned = false;
+			lastRawDialogue = null;
 			currentSection = nextSection;
 			continue;
 		} // Lưu phân đoạn
@@ -781,16 +789,16 @@ export function parser(doStripTags = false, rawText) {
 		                     !line.startsWith('Comment:') && 
 		                     !line.startsWith('Format:');
 		if (isContinuation) {
-			if (parsedData._lastRawDialogue) {
+			if (lastRawDialogue) {
 				parsedData.events.pop(); // Loại bỏ dòng Dialogue bị lỗi, thiếu trường trước đó
 				parsedData.lineCss.pop(); // lineCss cùng chỉ số với events → pop theo (1 entry / 1 Dialogue)
-				line = parsedData._lastRawDialogue.raw + '\n' + line; // Ghép dòng lỗi đó với dòng hiện tại
+				line = lastRawDialogue.raw + '\n' + line; // Ghép dòng lỗi đó với dòng hiện tại
 				isContinuation = false; // Đánh dấu đã khôi phục xong để tiếp tục parse phía dưới
 			} else continue; 
 			// Bỏ qua line trong subtitles này, nếu là dòng rác hoặc dòng comment bị lỗi xuống dòng 
-			// (ko có _lastRawDialogue mà lại có isContinuation)
+			// (ko có lastRawDialogue mà lại có isContinuation)
 		}
-		if (!isContinuation) parsedData._lastRawDialogue = null; // Reset trạng thái nếu đây là dòng chuẩn mới
+		if (!isContinuation) lastRawDialogue = null; // Reset trạng thái nếu đây là dòng chuẩn mới
 		if (currentSection === '[Script Info]') {
 			// Trong đoạn Script Info, lưu các thông số:
 			// 		Title: để hiển thị.
@@ -869,16 +877,24 @@ export function parser(doStripTags = false, rawText) {
 			}
 		} else if (currentSection === '[Events]') {
 			// Section Events đứng trước [V4+ Styles] → bỏ toàn bộ (Format, Dialogue, Comment,
-			// cả dòng nối tiếp). Không set _lastRawDialogue, nhờ vậy dòng rác ngay sau cũng không
+			// cả dòng nối tiếp). Không set lastRawDialogue, nhờ vậy dòng rác ngay sau cũng không
 			// pop mất một dòng hợp lệ nào.
 			if (skipEventsSection) continue;
 			// Trong đoạn Events, cấu trúc cũng tương tự đoạn Styles.
 			if (line.startsWith('Format:')) { // Dòng format.
-				eventFormat = line.replace('Format:', '').split(',').map(s => s.trim());
+				eventFormat = line.replace('Format:', '').split(',').map(s => s.trim()).filter(Boolean);
+				missingEventFormatWarned = false;
 				// Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 				// Chú ý: Name = Actor (trong giao diện Aegisub), Name đã đc Aegisub can thiệp, cấm dấu ","
 				// Tuy nhiên, Text sẽ có dấu "," tự do.
       		} else if (line.startsWith('Dialogue:')) { // Dòng Dialogue. (Sẽ không xét các dòng Comment)
+				if (eventFormat.length === 0) {
+					if (!missingEventFormatWarned) {
+						utils.warn(`${parserLogPrefix} [Events] thiếu dòng Format: — bỏ qua các dòng Dialogue chưa có Format.`);
+						missingEventFormatWarned = true;
+					}
+					continue;
+				}
 				/** Chuỗi nội dung của dialogue sau khi bỏ qua tiền tố "Dialogue: ".
 				 * @type {string}
 				 */
@@ -930,7 +946,7 @@ export function parser(doStripTags = false, rawText) {
 					utils.warn(`${parserLogPrefix} Style "${orgline.style}" không có trong file, dùng "${DEFAULT_STYLE_NAME}".`, orgline);
 					orgline.style = DEFAULT_STYLE_NAME;
 				}
-				parsedData._lastRawDialogue = orgline; // Lưu tham chiếu dòng dialogue mới nhất
+				lastRawDialogue = orgline; // Lưu tham chiếu dòng dialogue mới nhất
 				// Đẩy orgline vào mảng parsedData.events (mỗi orgline chính là 1 parsedDataFormat.event).
 				parsedData.events.push(orgline);
 				// base (mục base tag-text) của dòng ghi vào lineCss (cùng chỉ số với events);
