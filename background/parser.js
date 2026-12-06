@@ -1,4 +1,4 @@
-// v0.1.0 19nov26
+// v0.1.0 06dec26
 // beta mode
 // Chức năng: xử lí kế tiếp, giai đoạn từ có file sub thô (rawText) đến cấu trúc JS (parsedData) và CSS trung gian (globalCss, styleCss, lineCss).
 import * as utils from './utils.js';
@@ -32,21 +32,19 @@ import { classify } from './tagProcess.js';
 /** [Manual edit] Định nghĩa/chú thích object parsedData, sau xử lí 
  * @typedef {object} parsedDataFormat.global Tương ứng với các phần [Script Info], [V4+ Styles], [Events]. Bỏ qua phần [Aegisub Project Garbage].
  * @property {parsedDataFormat.info} info lưu dưới dạng obj do file sub có cấu trúc key: value
- * @property {Object<string, parsedDataFormat.style>} styles lưu các style của file sub (nếu style không chuẩn thì fallback cả style về FALLBACK_DEFAULT_STYLE).
- *   Key = style.name (last-wins nếu trùng tên); name rỗng dùng key '' (ASS cho phép style không tên).
- *   LUÔN có key "Default": seed bằng FALLBACK_DEFAULT_STYLE khi file không khai báo (xem
- *   finalizeLayoutRes) — nên Object.keys(styles) KHÔNG phản ánh chính xác file có những style nào.
+ * @property {Object<string, parsedDataFormat.style>} styles lưu các style của file sub 
+ * (nếu style không chuẩn thì bỏ qua.
+ * Key = style.name (last-wins nếu trùng tên); name rỗng dùng key '' (ASS cho phép style không tên).
+ * chú ý: luôn có key "Default": seed bằng FALLBACK_DEFAULT_STYLE khi file không khai báo (xem
+ * finalizeLayoutRes) — nên Object.keys(styles) KHÔNG phản ánh chính xác file có những style nào.
  * @property {Array<parsedDataFormat.event>} events lưu các events (dialogue) của file sub
  * @property {object} globalCss định dạng các thuộc tính info (có thể chuyển) thành CSS
  * @property {Object<string, {
  * 	lineSub: parsedDataFormat.lineSubCss, 
  * 	segmentSub: parsedDataFormat.segmentSubCss
  * }>} styleCss định dạng các style thành CSS; key trùng với styles (tra theo tên style, không theo chỉ số)
- * @property {parsedDataFormat.lineCss} lineCss mỗi phần tử { base, collision, clip } cùng chỉ số với events.
- *   (02sep26: đổi tên segments → base; classify ghi trực tiếp vào base + thêm collision, clip.
- *   03sep26: lineCss[i] = classify(processLineText(...)) — { base, collision, clip }; 2.4 layout +
- *   \t metadata làm thật; 09sep26: karaoke KHÔNG ở 2.4 (về 2.3), 2.3/2.2/2.1 để session sau
- *   — xem background/tagProcess.js)
+ * @property {parsedDataFormat.lineCss} lineCss lineCss mỗi phần tử cùng chỉ số với events.
+ * chi tiết xem typedef parsedDataFormat.lineCss trong background/tagProcess.js.
  */
 /** [Manual edit] Định nghĩa/chú thích object parsedData.info sau xử lí 
  * @typedef {object} parsedDataFormat.info
@@ -152,10 +150,6 @@ import { classify } from './tagProcess.js';
  * 
  * (tương đương tag 2.4, 2.3)
  */
-/** [Manual edit] Định nghĩa/chú thích dataCss 
- * @typedef {object} parsedDataFormat.dataCss các biến dữ liệu chung
- * Ko có gì.
- */
 /** [Manual edit] Mẫu style sau chuẩn hóa, với PlayRes 640x480
  * @readonly Chỉ đọc để so chuẩn với các style trong parsedData
  * @type {parsedDataFormat.style} */
@@ -184,31 +178,13 @@ const FALLBACK_DEFAULT_STYLE = {
 	marginV: 20, 
 	encoding: 1,
 };
+/** [Manual edit] Tên style mặc định */
+const DEFAULT_STYLE_NAME = FALLBACK_DEFAULT_STYLE.name;
 Object.freeze(FALLBACK_DEFAULT_STYLE); // Khóa chỉ đọc
 /** Danh sách các key chuẩn của style để so sánh */
 const REQUIRED_STYLE_KEYS = Object.keys(FALLBACK_DEFAULT_STYLE);
 /** LogPrefix của parser (utils.logger đã tự thêm "[PD-47.ass] " nên chỉ cần "parser:"). */
 const parserLogPrefix = "parser:";
-
-/** [arena.ai] Tên style quy ước cho mọi tham chiếu hỏng (khớp FALLBACK_DEFAULT_STYLE.name). */
-const DEFAULT_STYLE_NAME = FALLBACK_DEFAULT_STYLE.name;
-/** [arena.ai] Lấy styleRef của 1 dòng Dialogue, dùng cho classify() (reset + \r / \fn rỗng).
- *
- * Chỉ còn 1 phép tra theo orgline.style: "Default" đã được seed sẵn trong finalizeLayoutRes()
- * và mọi tên không tồn tại đã bị quy về "Default" ngay khi đọc dòng (xem parser()). Nhánh `??`
- * giữ lại để hàm không vỡ khi bị gọi trực tiếp với parsedData dựng tay.
- * Style trả về LUÔN kèm `segmentSub` (shape styleCss) để tagProcess đọc được giá trị reset;
- * ngoài ra giữ nguyên các field thô của style (name cho \r, fontName cho \fn rỗng...).
- * @param {Object} orgline Dòng Dialogue đã parse (có trường style = tên style).
- * @param {parsedDataFormat.global} parsedData parsedData đang xây (styles đã điền từ [V4+ Styles]).
- * @returns {parsedDataFormat.style & { segmentSub?: parsedDataFormat.segmentSubCss }}
- */
-function styleForLine(orgline, parsedData) {
-	const style = parsedData.styles[orgline.style] ?? parsedData.styles[DEFAULT_STYLE_NAME];
-	const segmentSub = parsedData.styleCss[orgline.style]?.segmentSub
-		?? parsedData.styleCss[DEFAULT_STYLE_NAME]?.segmentSub;
-	return segmentSub ? { ...style, segmentSub } : style;
-}
 
 // Phần hàm bổ trợ cho processLineText(), và chính nó
 /** [arena.ai] Token là marker đứng riêng {\h} / {\N} / {\n} (renderer quyết định ngữ nghĩa) không? */
@@ -450,6 +426,24 @@ function processLineText(doStripTags, text) {
 	}
 	return stripped === '' ? [] : [{ tags: [], text: stripped }];
 }
+/** [Manual edit] Hàm lấy styleRef của 1 dòng Dialogue, dùng cho tagProcess.
+ * @param {Object} orgline Dòng Dialogue đã parse (có trường style = tên style).
+ * @param {parsedDataFormat.global} parsedData (styles đã điền từ [V4+ Styles]).
+ * @returns {{
+ * 	lineSub: parsedDataFormat.lineSubCss, 
+ * 	segmentSub: parsedDataFormat.segmentSubCss
+ * }} lineSub (vỏ dòng), segmentSub (ruột chữ): lấy đầu ra styleToCss đang lưu trong parsedData.styleCss
+ */
+function styleForLine(orgline, parsedData) {
+	// Nếu ko có style tên orgline.style trong styles 
+	// (style ko đc đặt, bị xóa ở đây do ko chuẩn)
+	// thì đưa về style tên Default
+	const style = parsedData.styles[orgline.style] ?? parsedData.styles[DEFAULT_STYLE_NAME];
+
+	const segmentSub = parsedData.styleCss[orgline.style]?.segmentSub
+		?? parsedData.styleCss[DEFAULT_STYLE_NAME]?.segmentSub;
+	return segmentSub ? { ...style, segmentSub } : style;
+}
 
 // Phần hàm bổ trợ cho parser(), và chính nó
 /** [arena.ai] Chuyển tên trường từ định dạng ASS sang camelCase để sử dụng làm key JavaScript.
@@ -490,8 +484,11 @@ function validateAndNormalizeStyle(style) {
 		if (key === 'name') return style[key] == null; // chỉ loại khi null/undefined, cho phép ''
 		return style[key] == null || (typeof style[key] === 'string' && style[key].trim() === '');
 	})) return false;
+
+	// Vòng xét các style có key có dữ liệu
 	for (const key of REQUIRED_STYLE_KEYS) {
 		// Dòng dưới này có vẻ thừa? để lại. sau này có thể dùng giải pháp thế defaultValue thay vì xóa toàn style
+		// update: chỉ dùng defaultValue cho giá trị số
 		const defaultValue = FALLBACK_DEFAULT_STYLE[key]; 
 		const defaultType = typeof defaultValue;
 		switch (defaultType) {
@@ -500,7 +497,10 @@ function validateAndNormalizeStyle(style) {
 				break;
 			case 'number': {
 				const value = Number.parseFloat(style[key]);
-				if (Number.isNaN(value)) return false; // số không parse được → loại style
+				if (Number.isNaN(value)) {
+					style[key] = defaultValue; // số không parse được → dùng defaultValue
+					utils.warn(`${parserLogPrefix} Style ${style.name} có key ${key} số ${value} ko hợp lệ, fallback về ${defaultValue}.`);
+				}
 				style[key] = value;
 				break;
 			}
@@ -716,7 +716,7 @@ export function parser(doStripTags = false, rawText) {
 	 * @type {string}
 	 */
 	let line;
-	/** Chốt LayoutRes sau khi đã đọc hết [Script Info], trước khi styleToCss() dùng nó. */
+	/** [arena.ai] Chốt LayoutRes sau khi đã đọc hết [Script Info], trước khi styleToCss() dùng nó. */
 	const finalizeLayoutRes = () => {
 		if (!hasExplicitLayoutResX || !hasExplicitLayoutResY) {
 			parsedData.info.LayoutResX = parsedData.info.PlayResX;
@@ -890,7 +890,7 @@ export function parser(doStripTags = false, rawText) {
 				// "Default" đã được seed sẵn trong finalizeLayoutRes(). Ghi vào orgline để dữ liệu
 				// gửi renderer tự nó đúng, không phải tra lại lúc render.
 				if (!Object.hasOwn(parsedData.styles, orgline.style)) {
-					utils.log(`${parserLogPrefix} Style "${orgline.style}" không có trong file, dùng "${DEFAULT_STYLE_NAME}".`, orgline);
+					utils.warn(`${parserLogPrefix} Style "${orgline.style}" không có trong file, dùng "${DEFAULT_STYLE_NAME}".`, orgline);
 					orgline.style = DEFAULT_STYLE_NAME;
 				}
 				parsedData._lastRawDialogue = orgline; // Lưu tham chiếu dòng dialogue mới nhất

@@ -1,4 +1,4 @@
-// v0.1.0 20nov26
+// v0.1.0 06dec26
 // alpha mode
 // Classify — biến base (đầu ra của processLineText, từng mục { tags, text }) thành lineCss[i] đầy đủ
 // xem cấu trúc lineCss[i]
@@ -354,12 +354,12 @@ function applyLayoutLocalNonTransformable(tag, context, styleRef) {
 		return true;
 	}
 	if (tag.startsWith('\\fn')) {
-		const name = tag.slice(3).trim() || styleRef?.fontName;
+		const name = tag.slice(3).trim() || styleRef.segmentSub['--font-name'];
 		if (name) context['--font-name'] = name;
 		return true;
 	}
 	if (tag.startsWith('\\r')) {
-		context['--style-name'] = tag.slice(2) || styleRef?.name || FALLBACK_STYLE_NAME;
+		context['--style-name'] = tag.slice(2) || styleRef.segmentSub['--base-style-name'] || FALLBACK_STYLE_NAME;
 		return true;
 	}
 	return false;
