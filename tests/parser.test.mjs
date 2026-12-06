@@ -136,6 +136,21 @@ test('parser uses last-wins style replacement while retaining the original style
 	assert.equal(parsed.styleCss.Alt.segmentSub['--font-name'], 'Tahoma');
 });
 
+test('validateAndNormalizeStyle falls back invalid numeric fields to FALLBACK_DEFAULT_STYLE values', () => {
+	const ass = MINI_ASS.replace(
+		STYLE_LINE,
+		'Style: Default,Tahoma,abc,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,bad,1,xyz,2,2,10,10,10,1',
+	);
+	const parsed = parser(false, ass);
+	assert.equal(parsed.styles.Default.fontName, 'Tahoma');
+	assert.equal(parsed.styles.Default.fontSize, 20);
+	assert.equal(parsed.styles.Default.angle, 0);
+	assert.equal(parsed.styles.Default.outline, 2);
+	assert.equal(parsed.styleCss.Default.segmentSub['--font-size'], 20);
+	assert.equal(parsed.styleCss.Default.segmentSub['--angle-z'], 0);
+	assert.equal(parsed.styleCss.Default.segmentSub['--outline'], 2);
+});
+
 test('parser joins a continued Dialogue into one event and one lineCss entry', () => {
 	const ass = MINI_ASS.replace(
 		'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\pos(320,240)\\an5}Xin {\\fs30}chào{\\N}các bạn',
@@ -150,12 +165,19 @@ test('parser joins a continued Dialogue into one event and one lineCss entry', (
 test('parser uses current defaults for missing or invalid Script Info values', () => {
 	const sparse = MINI_ASS
 		.replace('WrapStyle: 0\n', 'WrapStyle: 99\n')
-		.replace('PlayResX: 640\n', 'PlayResX: 20\n')
+		.replace('PlayResX: 640\n', 'PlayResX: 0\n')
 		.replace('PlayResY: 480\n', 'PlayResY: bad\n');
 	const info = parser(false, sparse).info;
 	assert.equal(info.WrapStyle, 0);
 	assert.equal(info.PlayResX, 640);
 	assert.equal(info.PlayResY, 480);
+
+	const lowRes = MINI_ASS
+		.replace('PlayResX: 640\n', 'PlayResX: 384\n')
+		.replace('PlayResY: 480\n', 'PlayResY: 288\n');
+	const lowResInfo = parser(false, lowRes).info;
+	assert.equal(lowResInfo.PlayResX, 384);
+	assert.equal(lowResInfo.PlayResY, 288);
 });
 
 test('LayoutRes uses the final PlayRes unless both explicit axes are present before style CSS is compiled', () => {

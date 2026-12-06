@@ -37,7 +37,7 @@ import { classify } from './tagProcess.js';
  * Key = style.name (last-wins nếu trùng tên); name rỗng dùng key '' (ASS cho phép style không tên).
  * chú ý: luôn có key "Default": seed bằng FALLBACK_DEFAULT_STYLE khi file không khai báo (xem
  * finalizeLayoutRes) — nên Object.keys(styles) KHÔNG phản ánh chính xác file có những style nào.
- * @property {Array<parsedDataFormat.event>} events lưu các events (dialogue) của file sub
+ * @property {Array<parsedDataFormat.event>} events lưu các events (dialogue) của file sub; mỗi phần tử chính là `orgline` được push ở nhánh `[Events]` trong `parser()`
  * @property {object} globalCss định dạng các thuộc tính info (có thể chuyển) thành CSS
  * @property {Object<string, {
  * 	lineSub: parsedDataFormat.lineSubCss, 
@@ -45,6 +45,22 @@ import { classify } from './tagProcess.js';
  * }>} styleCss định dạng các style thành CSS; key trùng với styles (tra theo tên style, không theo chỉ số)
  * @property {parsedDataFormat.lineCss} lineCss lineCss mỗi phần tử cùng chỉ số với events.
  * chi tiết xem typedef parsedDataFormat.lineCss trong background/tagProcess.js.
+ */
+/** [arena.ai] Định nghĩa/chú thích một phần tử event trong `parsedData.events` (chính là `orgline` sau khi đọc dòng `Dialogue:` ở `[Events]`).
+ * @typedef {object} parsedDataFormat.event
+ * @property {string} layer Lớp hiển thị thô từ cột `Layer` (vd `'0'`).
+ * @property {string} start Thời điểm bắt đầu dạng chuỗi ASS (`h:mm:ss.cs`) từ cột `Start`.
+ * @property {number} startTime Thời điểm bắt đầu tính bằng ms (qua `convertTimeStringToMs`).
+ * @property {string} end Thời điểm kết thúc dạng chuỗi ASS (`h:mm:ss.cs`) từ cột `End`.
+ * @property {number} endTime Thời điểm kết thúc tính bằng ms (qua `convertTimeStringToMs`).
+ * @property {string} style Tên style của dòng từ cột `Style` (nếu không tồn tại trong `parsedData.styles` đã được quy về `'Default'`).
+ * @property {string} name Tên nhân vật từ cột `Name` (tương ứng trường `Actor` trên giao diện Aegisub).
+ * @property {string} marginL Lề trái ghi đè dạng chuỗi thô từ cột `MarginL` (vd `'0'`, `'0000'`).
+ * @property {string} marginR Lề phải ghi đè dạng chuỗi thô từ cột `MarginR`.
+ * @property {string} marginV Lề dọc ghi đè dạng chuỗi thô từ cột `MarginV`.
+ * @property {string} effect Chuỗi cột `Effect` trong ASS.
+ * @property {string} text Nội dung phụ đề gốc từ cột `Text` (giữ nguyên các tag `{...}`).
+ * @property {string} raw Chuỗi dòng `Dialogue:...` gốc (đã ghép nối nếu dòng bị ngắt xuống hàng).
  */
 /** [Manual edit] Định nghĩa/chú thích object parsedData.info sau xử lí 
  * @typedef {object} parsedDataFormat.info
@@ -427,7 +443,7 @@ function processLineText(doStripTags, text) {
 	return stripped === '' ? [] : [{ tags: [], text: stripped }];
 }
 /** [Manual edit] Hàm lấy styleRef của 1 dòng Dialogue, dùng cho tagProcess.
- * @param {Object} orgline Dòng Dialogue đã parse (có trường style = tên style).
+ * @param {parsedDataFormat.event} orgline Dòng Dialogue đã parse (chính là phần tử trong `parsedData.events`, có trường `style` = tên style).
  * @param {parsedDataFormat.global} parsedData (styles đã điền từ [V4+ Styles]).
  * @returns {{
  * 	lineSub: parsedDataFormat.lineSubCss, 
@@ -497,9 +513,10 @@ function validateAndNormalizeStyle(style) {
 				break;
 			case 'number': {
 				const value = Number.parseFloat(style[key]);
-				if (Number.isNaN(value)) {
+				if (!Number.isFinite(value)) {
+					utils.warn(`${parserLogPrefix} Style ${style.name} có key ${key} số "${style[key]}" ko hợp lệ, fallback về ${defaultValue}.`);
 					style[key] = defaultValue; // số không parse được → dùng defaultValue
-					utils.warn(`${parserLogPrefix} Style ${style.name} có key ${key} số ${value} ko hợp lệ, fallback về ${defaultValue}.`);
+					break;
 				}
 				style[key] = value;
 				break;
@@ -795,8 +812,8 @@ export function parser(doStripTags = false, rawText) {
 				// để styleCss.push ở phần [V4+ Styles] chạy đúng ngay từ đầu, không cần re-map cuối file.
 				parsedData.info[k] =
 					k === 'WrapStyle' ? utils.parseClampedNum(true, v, 0, 0, 3) :
-					k === 'PlayResX' ? utils.parseClampedNum(true, v, 640, 640) :
-					k === 'PlayResY' ? utils.parseClampedNum(true, v, 480, 480) :
+					k === 'PlayResX' ? utils.parseClampedNum(true, v, 640, 1) :
+					k === 'PlayResY' ? utils.parseClampedNum(true, v, 480, 1) :
 					k === 'LayoutResX' ? utils.parseClampedNum(true, v, parsedData.info.PlayResX, 1) :
 					k === 'LayoutResY' ? utils.parseClampedNum(true, v, parsedData.info.PlayResY, 1) :
 					k === 'ScaledBorderAndShadow' ? v === 'yes' :
@@ -887,10 +904,11 @@ export function parser(doStripTags = false, rawText) {
 					lastCommaPos = latestCommaPos + 1;
 				}
 				eventValues.push(lineData.substring(lastCommaPos)); // Phần text.
-				/** Object chứa dữ liệu dialogue hiện tại sau khi chuyển đổi key.
+				/** Object chứa dữ liệu dialogue hiện tại sau khi chuyển đổi key — chính là một phần tử
+				 * `parsedDataFormat.event` sẽ được đưa vào `parsedData.events`.
 				 * 
-				 * Đặt tên để tương đồng với orgline của Lua Automation trong Aegisub.
-				 * @type {Object<string, string|number|boolean>}
+				 * Đặt tên `orgline` để tương đồng với Lua Automation trong Aegisub.
+				 * @type {parsedDataFormat.event}
 				 */
 				const orgline = {};
 				eventFormat.forEach((eventField, eventIndex) => {
@@ -913,10 +931,12 @@ export function parser(doStripTags = false, rawText) {
 					orgline.style = DEFAULT_STYLE_NAME;
 				}
 				parsedData._lastRawDialogue = orgline; // Lưu tham chiếu dòng dialogue mới nhất
+				// Đẩy orgline vào mảng parsedData.events (mỗi orgline chính là 1 parsedDataFormat.event).
 				parsedData.events.push(orgline);
-				// base (mục base tag-text) của dòng ghi vào lineCss (cùng chỉ số với events), KHÔNG thay đổi orgline.
+				// base (mục base tag-text) của dòng ghi vào lineCss (cùng chỉ số với events);
+				// processLineText() và classify() KHÔNG thay đổi thêm orgline.
 				// qua classify() → lineCss[i] = { base, collision, clip } — cần styleRef của dòng
-				// (style đã chuẩn hóa, lookup theo orgline.style) để \r biết reset về style nào.
+				// (lookup theo orgline.style) để \r biết reset về style nào.
 				parsedData.lineCss.push(
 					classify(processLineText(doStripTags, orgline.text), styleForLine(orgline, parsedData))
 				)
