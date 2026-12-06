@@ -99,9 +99,9 @@ test('parser is the public entry point and normalizes info, styles, and event ti
 	assert.equal(parsed.info.PlayResX, 640);
 	assert.equal(parsed.info.LayoutResY, 480);
 	assert.equal(parsed.info.ScaledBorderAndShadow, true);
-	assert.equal(parsed.styles.length, 1);
-	assert.equal(parsed.styles[0].fontName, 'Arial');
-	assert.equal(parsed.styles[0].primaryColour, '&H00FFFFFF');
+	assert.deepEqual(Object.keys(parsed.styles), ['Default']);
+	assert.equal(parsed.styles.Default.fontName, 'Arial');
+	assert.equal(parsed.styles.Default.primaryColour, '&H00FFFFFF');
 	assert.equal(parsed.events[0].startTime, 1000);
 	assert.equal(parsed.events[0].endTime, 2000);
 });
@@ -128,12 +128,12 @@ test('parser uses last-wins style replacement while retaining the original style
 		'Style: Default,Verdana,25,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1',
 	].join('\n'));
 	const parsed = parser(false, ass);
-	assert.equal(parsed.styles.length, 2);
-	assert.equal(parsed.styles[0].fontName, 'Verdana');
-	assert.equal(parsed.styles[0].bold, true);
-	assert.equal(parsed.styles[1].fontName, 'Tahoma');
-	assert.equal(parsed.styleCss[0].segmentSub['--font-name'], 'Verdana');
-	assert.equal(parsed.styleCss[1].segmentSub['--font-name'], 'Tahoma');
+	assert.deepEqual(Object.keys(parsed.styles).sort(), ['Alt', 'Default']);
+	assert.equal(parsed.styles.Default.fontName, 'Verdana');
+	assert.equal(parsed.styles.Default.bold, true);
+	assert.equal(parsed.styles.Alt.fontName, 'Tahoma');
+	assert.equal(parsed.styleCss.Default.segmentSub['--font-name'], 'Verdana');
+	assert.equal(parsed.styleCss.Alt.segmentSub['--font-name'], 'Tahoma');
 });
 
 test('parser joins a continued Dialogue into one event and one lineCss entry', () => {
@@ -169,11 +169,11 @@ test('LayoutRes uses the final PlayRes unless both explicit axes are present bef
 	assert.equal(parsed.info.LayoutResX, 1280);
 	assert.equal(parsed.info.LayoutResY, 720);
 	assert.equal(
-		parsed.styleCss[0].segmentSub['-webkit-text-stroke-width'],
+		parsed.styleCss.Default.segmentSub['-webkit-text-stroke-width'],
 		'calc(0.002777777777777778 * 2 * 100cqh)',
 	);
 	assert.equal(
-		parsed.styleCss[0].segmentSub.filter,
+		parsed.styleCss.Default.segmentSub.filter,
 		'drop-shadow(calc(0.0015625 * 100cqw) calc(0.002777777777777778 * 100cqh) rgb(var(--color4, 0 0 0) / var(--alpha4, 1)))',
 	);
 
@@ -224,7 +224,7 @@ test('doStripTags treats all truthy values as strip mode and falsy values as nor
 
 test('styleCss contains lineSub and segmentSub, not the removed container/text/data shape', () => {
 	const parsed = parser(false, MINI_ASS);
-	const styleCss = parsed.styleCss[0];
+	const styleCss = parsed.styleCss.Default;
 	assert.deepEqual(Object.keys(styleCss).sort(), ['lineSub', 'segmentSub']);
 	assert.equal(styleCss.data, undefined);
 	assert.equal(styleCss.container, undefined);
@@ -254,13 +254,13 @@ test('styleCss contains lineSub and segmentSub, not the removed container/text/d
 
 test('styleCss routes BorderStyle 1 and 3 paint colors through segmentSub', () => {
 	const stylesOnly = MINI_ASS.slice(0, MINI_ASS.indexOf('[Events]'));
-	const normal = parser(false, stylesOnly).styleCss[0].segmentSub;
+	const normal = parser(false, stylesOnly).styleCss.Default.segmentSub;
 	assert.equal(normal['--border-style'], 1);
 	assert.equal(normal['background-color'], 'transparent');
 	assert.equal(normal['-webkit-text-stroke-color'], 'rgb(var(--color3, 0 0 0) / var(--alpha3, 1))');
 
 	const boxAss = stylesOnly.replace(',1,2,2,2,10,10,10,1', ',3,2,2,2,10,10,10,1');
-	const box = parser(false, boxAss).styleCss[0].segmentSub;
+	const box = parser(false, boxAss).styleCss.Default.segmentSub;
 	assert.equal(box['--border-style'], 3);
 	assert.equal(box['background-color'], 'rgb(var(--color3, 0 0 0) / var(--alpha3, 1))');
 	assert.equal(box['-webkit-text-stroke-color'], 'transparent');
@@ -269,7 +269,7 @@ test('styleCss routes BorderStyle 1 and 3 paint colors through segmentSub', () =
 test('styleCss uses scaleAngleToCss output directly on segmentSub', () => {
 	const ass = MINI_ASS.replace(STYLE_LINE,
 		'Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,120,80,0,15,1,2,2,2,10,10,10,1');
-	const segmentSub = parser(false, ass).styleCss[0].segmentSub;
+	const segmentSub = parser(false, ass).styleCss.Default.segmentSub;
 	assert.equal(segmentSub.transform, 'rotateZ(-15deg) scaleX(1.2) scaleY(0.8) matrix(1, 0, 480, 1, 0, 0)');
 	assert.equal(segmentSub['--scale-x'], 120);
 	assert.equal(segmentSub['--scale-y'], 80);

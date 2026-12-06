@@ -2,7 +2,7 @@
 
 PD-47.ass là extension Chrome cho phép viewer xem phụ đề Aegisub (file `.ass`) trên YouTube. Repo này là **single context** (theo `docs/agents/domain.md`).
 
-File này là **glossary thuần**, KHÔNG chứa implementation detail (không storage key, không tên hàm, không đường dẫn file, không ngưỡng số). Muốn biết spec/decision/con số, đọc `docs/specs/v1-pd47ass.md` + `pipeline.txt` + `docs/adr/`. Bản 05sep26: 40 term.
+File này là **glossary thuần**, KHÔNG chứa implementation detail (không storage key, không tên hàm, không đường dẫn file, không ngưỡng số). Muốn biết decision/con số, đọc `pipeline.txt` + `docs/adr/`. Bản 05sep26: 40 term.
 
 ## Language
 
