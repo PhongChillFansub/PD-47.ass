@@ -703,6 +703,10 @@ export function parser(doStripTags = false, rawText) {
 	/** Chỉ dùng LayoutRes của file khi CẢ HAI trục được khai báo hợp lệ. */
 	let hasExplicitLayoutResX = false;
 	let hasExplicitLayoutResY = false;
+	/** Đã gặp heading [V4+ Styles] chưa. Dùng để phát hiện file có [Events] đứng trước. */
+	let stylesSectionSeen = false;
+	/** Đang ở trong một section [Events] đứng TRƯỚC [V4+ Styles] → bỏ toàn bộ nội dung section đó. */
+	let skipEventsSection = false;
 	/** Danh sách tên trường của section styles theo đúng thứ tự trong dòng Format.
 	 * @type {string[]}
 	 */
@@ -737,7 +741,18 @@ export function parser(doStripTags = false, rawText) {
 		if (line.startsWith('[') && line.endsWith(']')) {
 			const nextSection = line.trim();
 			// Style được biên dịch ngay trong loop, nên phải resolve fallback trước Style đầu tiên.
-			if (nextSection === '[V4+ Styles]') finalizeLayoutRes();
+			if (nextSection === '[V4+ Styles]') {
+				finalizeLayoutRes();
+				stylesSectionSeen = true;
+			}
+			// File sai chuẩn Aegisub: [Events] đứng trước [V4+ Styles]. Lúc này chưa có style nào
+			// để tra và LayoutRes cũng chưa chốt (finalizeLayoutRes chưa chạy), nên mọi dòng đều
+			// thiếu styleRef đúng → bỏ cả section thay vì parse ra dữ liệu sai.
+			// Section [Events] nằm SAU [V4+ Styles] thì không đụng gì (stylesSectionSeen đã true).
+			skipEventsSection = nextSection === '[Events]' && !stylesSectionSeen;
+			if (skipEventsSection) {
+				utils.warn(`${parserLogPrefix} [Events] đứng trước [V4+ Styles] — bỏ qua section Events này (file không theo chuẩn Aegisub).`);
+			}
 			currentSection = nextSection;
 			continue;
 		} // Lưu phân đoạn
@@ -836,6 +851,10 @@ export function parser(doStripTags = false, rawText) {
 				parsedData.styleCss[style.name] = styleToCss(style, parsedData.info);
 			}
 		} else if (currentSection === '[Events]') {
+			// Section Events đứng trước [V4+ Styles] → bỏ toàn bộ (Format, Dialogue, Comment,
+			// cả dòng nối tiếp). Không set _lastRawDialogue, nhờ vậy dòng rác ngay sau cũng không
+			// pop mất một dòng hợp lệ nào.
+			if (skipEventsSection) continue;
 			// Trong đoạn Events, cấu trúc cũng tương tự đoạn Styles.
 			if (line.startsWith('Format:')) { // Dòng format.
 				eventFormat = line.replace('Format:', '').split(',').map(s => s.trim());
