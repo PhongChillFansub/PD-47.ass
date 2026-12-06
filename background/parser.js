@@ -448,17 +448,10 @@ function processLineText(doStripTags, text) {
  * @returns {{
  * 	lineSub: parsedDataFormat.lineSubCss, 
  * 	segmentSub: parsedDataFormat.segmentSubCss
- * }} lineSub (vỏ dòng), segmentSub (ruột chữ): lấy đầu ra styleToCss đang lưu trong parsedData.styleCss
+ * }} trả về tham chiếu của đầu ra styleToCss đang lưu trong parsedData.styleCss
  */
 function styleForLine(orgline, parsedData) {
-	// Nếu ko có style tên orgline.style trong styles 
-	// (style ko đc đặt, bị xóa ở đây do ko chuẩn)
-	// thì đưa về style tên Default
-	const style = parsedData.styles[orgline.style] ?? parsedData.styles[DEFAULT_STYLE_NAME];
-
-	const segmentSub = parsedData.styleCss[orgline.style]?.segmentSub
-		?? parsedData.styleCss[DEFAULT_STYLE_NAME]?.segmentSub;
-	return segmentSub ? { ...style, segmentSub } : style;
+	return parsedData.styleCss[orgline.style] ?? parsedData.styleCss[DEFAULT_STYLE_NAME];
 }
 
 // Phần hàm bổ trợ cho parser(), và chính nó
@@ -818,6 +811,8 @@ export function parser(doStripTags = false, rawText) {
 				const k = key.trim(), v = value.trim();
 				// chuẩn hóa NGAY KHI LƯU 4 key quan trọng (thay vì để sau loop)
 				// để styleCss.push ở phần [V4+ Styles] chạy đúng ngay từ đầu, không cần re-map cuối file.
+				// Chú ý: ở đây layoutResX/Y nếu trống thì sẽ trả về NaN, nhưng khi chạy đoạn [V4+ Styles] ở dưới 
+				// (xem đoạn trên) thì sẽ chạy finalizeLayoutRes để bù lại, vẫn hợp lí
 				parsedData.info[k] =
 					k === 'WrapStyle' ? utils.parseClampedNum(true, v, 0, 0, 3) :
 					k === 'PlayResX' ? utils.parseClampedNum(true, v, 640, 1) :
