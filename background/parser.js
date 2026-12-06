@@ -822,12 +822,11 @@ export function parser(doStripTags = false, rawText) {
 					k === 'WrapStyle' ? utils.parseClampedNum(true, v, 0, 0, 3) :
 					k === 'PlayResX' ? utils.parseClampedNum(true, v, 640, 1) :
 					k === 'PlayResY' ? utils.parseClampedNum(true, v, 480, 1) :
-					k === 'LayoutResX' ? utils.parseClampedNum(true, v, parsedData.info.PlayResX, 1) :
-					k === 'LayoutResY' ? utils.parseClampedNum(true, v, parsedData.info.PlayResY, 1) :
+					k === 'LayoutResX' || k === 'LayoutResY' ? utils.parseClampedNum(true, v, NaN, 1) :
 					k === 'ScaledBorderAndShadow' ? v === 'yes' :
 					v; // key khác: giữ nguyên bản như cũ
-				if (k === 'LayoutResX' && Number.isFinite(utils.parseClampedNum(true, v, NaN, 1))) hasExplicitLayoutResX = true;
-				if (k === 'LayoutResY' && Number.isFinite(utils.parseClampedNum(true, v, NaN, 1))) hasExplicitLayoutResY = true;
+				if (k === 'LayoutResX') hasExplicitLayoutResX = Number.isFinite(parsedData.info.LayoutResX);
+				if (k === 'LayoutResY') hasExplicitLayoutResY = Number.isFinite(parsedData.info.LayoutResY);
 				if (k === 'ScriptType' && v !== 'v4.00+') { // Ko đảm bảo nếu ScriptType trong file ko phải v4.00+
 					utils.warn(`${parserLogPrefix} Tin... File chuẩn chưa em? (Extension ko hỗ trợ tốt với ScriptType=${v})`);
 				}
