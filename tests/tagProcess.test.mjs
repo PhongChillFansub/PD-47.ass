@@ -6,20 +6,30 @@ import { parser } from '../background/parser.js';
 import { classify } from '../background/tagProcess.js';
 
 const mkBase = (...pairs) => pairs.map(([tags, text]) => ({ tags, text }));
+/** Giá trị reset của style "Default" — đúng các key mà classify() có thể ghi đè.
+ *  (Tương ứng segmentSub do parser.styleToCss() sinh ra, đã rút gọn cho test.) */
+const SEGMENT_SUB = {
+	'--font-size': 20, '--spacing': 0, '--scale-x': 100, '--scale-y': 100,
+	'--outline': 2, '--shadow-x': 2, '--shadow-y': 2, '--blur': 0,
+	'--angle-x': 0, '--angle-y': 0, '--angle-z': 0, '--skew-x': 0, '--skew-y': 0,
+	'--style-name': 'Default',
+};
 const DEFAULT_STYLE_REF = Object.freeze({
 	name: 'Default', fontName: 'Arial', fontSize: 20, alignment: 2,
+	segmentSub: Object.freeze({ ...SEGMENT_SUB }),
 });
 /** alpha của tag &H80& sau khi đảo kênh sang thang CSS 0..1 */
 const ALPHA_80 = (255 - 0x80) / 255;
 /** styleRef kèm 4 kênh màu/alpha đúng shape do aegisubToCss() sinh ra. */
 const STYLE_REF_WITH_COLORS = Object.freeze({
 	...DEFAULT_STYLE_REF,
-	segmentSub: {
+	segmentSub: Object.freeze({
+		...SEGMENT_SUB,
 		'--color1': '255 255 255', '--alpha1': 1,
 		'--color2': '255 0 0', '--alpha2': 0.5,
 		'--color3': '0 0 0', '--alpha3': 1,
 		'--color4': '0 0 0', '--alpha4': 1,
-	},
+	}),
 });
 
 const MINI_ASS = [

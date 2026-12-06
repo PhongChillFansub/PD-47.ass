@@ -45,10 +45,16 @@ test('splitTag: tag được tách nhưng thuộc nhóm khác vẫn ra đúng ke
 });
 
 test('splitTag: tag ngoài mọi nhóm trả key rỗng', () => {
-	for (const tag of ['\\an5', '\\clip(0,0,100,100)', '\\k20', '\\t(0,500,\\fs30)',
+	for (const tag of ['\\an5', '\\clip(0,0,100,100)', '\\t(0,500,\\fs30)',
 		'\\move(1,2,3,4)', '\\fad(100,100)', '\\h', '\\N', '\\q2', '\\xbord3', '\\ybord3',
 		'\\fe0', '\\c&HFF&', '\\a4']) {
 		assert.equal(splitTag(tag).key, '', tag);
 	}
 	assert.equal(splitTag('\\t1c&HFF&').key, ''); // \t + \1c: chưa tách, key rỗng
+});
+
+test('splitTag: \\k và \\- có key riêng', () => {
+	// 'k' và '-' được thêm vào TAG_KEYS ở 8d3b002.
+	assert.deepEqual(splitTag('\\k20'), { key: 'k', value: '20' });
+	assert.deepEqual(splitTag('\\-fx'), { key: '-', value: 'fx' });
 });
