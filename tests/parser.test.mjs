@@ -95,6 +95,7 @@ test('marker items retain pending tag boundaries and survive at the end of a lin
 test('parser is the public entry point and normalizes info, styles, and event time values', () => {
 	assert.equal(typeof parser, 'function');
 	const parsed = parser(false, MINI_ASS);
+	assert.deepEqual(Object.keys(parsed), ['info', 'styles', 'events', 'styleCss', 'lineCss']);
 	assert.equal(parsed.info.Title, 'Test parser');
 	assert.equal(parsed.info.PlayResX, 640);
 	assert.equal(parsed.info.LayoutResY, 480);
@@ -157,9 +158,29 @@ test('parser joins a continued Dialogue into one event and one lineCss entry', (
 		'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,first\nsecond',
 	);
 	const parsed = parser(false, ass);
+	assert.deepEqual(Object.keys(parsed), ['info', 'styles', 'events', 'styleCss', 'lineCss']);
 	assert.equal(parsed.events.length, 1);
 	assert.equal(parsed.lineCss.length, 1);
 	assert.equal(parsed.events[0].text, 'first\nsecond');
+});
+
+test('parser warns once and skips Dialogue lines when [Events] is missing Format:', () => {
+	const noEventFormat = MINI_ASS.replace(
+		'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n',
+		'',
+	) + '\nDialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,line 2\ncontinuation';
+	const warns = [];
+	const origWarn = console.warn;
+	console.warn = (...args) => warns.push(args.join(' '));
+	try {
+		const parsed = parser(false, noEventFormat);
+		assert.deepEqual(parsed.events, []);
+		assert.deepEqual(parsed.lineCss, []);
+		assert.equal(warns.length, 1);
+		assert.match(warns[0], /\[Events\] thiếu dòng Format:/);
+	} finally {
+		console.warn = origWarn;
+	}
 });
 
 test('parser uses current defaults for missing or invalid Script Info values', () => {
