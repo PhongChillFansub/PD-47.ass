@@ -38,7 +38,6 @@ import { classify } from './tagProcess.js';
  * chú ý: luôn có key "Default": seed bằng FALLBACK_DEFAULT_STYLE khi file không khai báo (xem
  * finalizeLayoutRes) — nên Object.keys(styles) KHÔNG phản ánh chính xác file có những style nào.
  * @property {Array<parsedDataFormat.event>} events lưu các events (dialogue) của file sub; mỗi phần tử chính là `orgline` được push ở nhánh `[Events]` trong `parser()`
- * @property {object} globalCss định dạng các thuộc tính info (có thể chuyển) thành CSS
  * @property {Object<string, {
  * 	lineSub: parsedDataFormat.lineSubCss, 
  * 	segmentSub: parsedDataFormat.segmentSubCss
@@ -673,8 +672,7 @@ function styleToCss (style, info = {}) {
 // định dạng:	index,  h:mm:ss.cs, h:mm:ss.cs, string,   string, px,       px,       px,       string  string
 // !: Margin có thể là 0000 (undefined chuyển thành) hoặc 0 (defined). Xử lí cả 2 như giá trị 0
 // !: Name trong Aegisub chính là line.actor. Nếu trong line.actor có dấu "," thì sẽ bị lưu thành ";".
-// utils: cung cấp logger(message, type = 'info', ...extra); dùng log/warn bên dưới.
-/** Hàm đọc text của file Aegisub.
+/** [Manual edit] Hàm đọc text của file Aegisub.
  * @param {boolean} doStripTags Chế độ xử lí tag cho processLineText() (chốt 02sep26, bản 2 — boolean):
  *   truthy (true, 1, 'x'...) → STRIP: xóa hết tag trong text (như Aegisub strip tags, marker \N/\h/\n giữ nguyên văn);
  *   falsy (false, 0, undefined, null, NaN, ''...) → xử lí tất cả tag như bình thường (mặc định an toàn).
@@ -682,6 +680,7 @@ function styleToCss (style, info = {}) {
  * @returns {parsedDataFormat.global} Object chứa dữ liệu parser đã chuẩn hóa và CSS tương ứng.
  */
 export function parser(doStripTags = false, rawText) {
+
 	/** Dữ liệu tệp phụ đề.
 	 * 
 	 * Info lưu dưới dạng obj do file sub có cấu trúc key: value
@@ -691,18 +690,26 @@ export function parser(doStripTags = false, rawText) {
 	 * của Aegisub cũng xử lí tương tự.
 	 * @type {parsedDataFormat.global} */
 	const parsedData = { info: {}, styles: {}, events: [], styleCss: {}, lineCss: [] };
+
+	// Nếu ko có rawText, trả về Data trống và gửi log lỗi text trống.
 	if (!rawText) {
 		utils.warn(`${parserLogPrefix} Đã có ai làm gì đâu? Đã làm gì đâu? (cố tình nạp rawText trống?)`);
-		return parsedData; // Nếu ko có rawText, trả về Data trống và gửi log lỗi text trống.
-	}; // Chú ý: parser ko biết trước việc text có các phần chia section hay ko. Sẽ gặp lỗi nếu ko có chia section.
+		return parsedData; 
+	};
+
+	// Chú ý: parser ko biết trước việc text có các phần chia section hay ko. Sẽ gặp lỗi nếu ko có chia section.
+	// Yêu cầu fetcher lọc bớt các file rác (không có [Script Info] hoặc [Events]) trước khi nạp vào parser.
+
 	/** Mảng các dòng text của file ASS sau khi tách theo dòng mới.
 	 * 
 	 * Đặt tên là subtitles để tương ứng với array subtitles trong Lua Automation của Aegisub.
 	 * @type {string[]}
 	 */
 	const subtitles = rawText.split(/\r?\n/);
+
 	// fallback nếu file sub ko có info
 	parsedData.info.WrapStyle = 0;					// mặc định: smart wrapping, top line is wider
+	// Chú ý: wrapStyle đang được khóa trong globalCss, bằng 2
 	parsedData.info.PlayResX = 640;					// fallback PlayResX
 	parsedData.info.PlayResY = 480;					// fallback PlayResY
 	parsedData.info.ScaledBorderAndShadow = false; // mặc định: outline/shadow không scale theo video
@@ -710,6 +717,7 @@ export function parser(doStripTags = false, rawText) {
 	 * @type {string}
 	 */
 	let currentSection = '';
+
 	/** Chỉ dùng LayoutRes của file khi CẢ HAI trục được khai báo hợp lệ. */
 	let hasExplicitLayoutResX = false;
 	let hasExplicitLayoutResY = false;
@@ -723,6 +731,7 @@ export function parser(doStripTags = false, rawText) {
 	 * @type {parsedDataFormat.event|null}
 	 */
 	let lastRawDialogue = null;
+
 	/** Danh sách tên trường của section styles theo đúng thứ tự trong dòng Format.
 	 * @type {string[]}
 	 */
@@ -732,10 +741,12 @@ export function parser(doStripTags = false, rawText) {
 	 */
 	let eventFormat = [];
 	// Array vì các key và value theo trật tự trong mỗi dòng, và dòng Format (của cả 2 phần) có trật tự cố định
+
 	/** Dòng text sau khi tách ban đầu, đầu vào xử lí thô.
 	 * @type {string}
 	 */
 	let line;
+
 	/** [arena.ai] Chốt LayoutRes sau khi đã đọc hết [Script Info], trước khi styleToCss() dùng nó. */
 	const finalizeLayoutRes = () => {
 		if (!hasExplicitLayoutResX || !hasExplicitLayoutResY) {
