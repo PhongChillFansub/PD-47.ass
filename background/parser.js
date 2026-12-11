@@ -1012,35 +1012,26 @@ function finishLayoutRes(parsedData, hasLayoutResX, hasLayoutResY) {
 		styleToCss(parsedData.styles[DEFAULT_STYLE_NAME], parsedData.info);
 }
 
-/** Tách field của 1 dòng ASS. Dấu `,` nằm trong cặp `"..."` không được coi là dấu ngăn field
- * (giống next_token của libass: chỉ vào chế độ quote khi field BẮT ĐẦU bằng `"`).
+/** Tách field của 1 dòng ASS theo dấu `,`. **Không** xử lí dấu nháy kép — cố ý giống hệt
+ * `line.split(',')` của parser() cũ, để kết quả 2 bản khớp nhau (C7: file có
+ * `Style: "My,Style",...` sẽ bị tách sai ở cả 2 bản như nhau).
  *
- * Hàm này KHÔNG trim: người gọi tự trim field nào cần. Lý do: field cuối của dòng `Dialogue:`
- * là Text, mà space cuối dòng là dữ liệu thật (parser() cũ giữ nguyên).
+ * Hàm này cũng KHÔNG trim: người gọi tự trim field nào cần. Lý do: field cuối của dòng
+ * `Dialogue:` là Text, mà space cuối dòng là dữ liệu thật (parser() cũ giữ nguyên).
  * @param {string} text Chuỗi sau khi bỏ tiền tố ("Style:" / "Dialogue:" / "Format:").
  * @param {number} [limit=Infinity] Số field tối đa; field cuối nuốt phần còn lại.
- * @param {boolean} [quote=false] Có hiểu `"..."` không.
- * @returns {string[]} Mảng field thô (chưa trim, chưa bỏ khoảng trắng).
+ * @returns {string[]} Mảng field thô (chưa trim).
  */
-function splitAssFields(text, limit = Infinity, quote = false) {
+function splitAssFields(text, limit = Infinity) {
 	/** @type {string[]} */
 	const out = [];
 	let cur = '';
-	let inQuote = false;
-	let fieldStart = true; // đang ở ký tự đầu của field hiện tại
 	for (let i = 0; i < text.length; i++) {
-		const ch = text[i];
-		// Chỉ mở quote khi field BẮT ĐẦU bằng `"` (giống next_token của libass: bỏ khoảng trắng
-		// đầu field rồi mới xét quote). Chữ `"` ở giữa field giữ nguyên văn.
-		if (quote && fieldStart && (ch === ' ' || ch === '\t')) continue;
-		if (quote && fieldStart && ch === '"') { inQuote = true; fieldStart = false; continue; }
-		if (inQuote && ch === '"') { inQuote = false; continue; }
-		if (ch === ',' && !inQuote && out.length < limit - 1) {
-			out.push(cur); cur = ''; fieldStart = true;
+		if (text[i] === ',' && out.length < limit - 1) {
+			out.push(cur); cur = '';
 			continue;
 		}
-		cur += ch;
-		fieldStart = false;
+		cur += text[i];
 	}
 	out.push(cur);
 	return out;
@@ -1111,8 +1102,8 @@ function readStyles(lines, parsedData, format) {
 			continue;
 		}
 		if (!line.startsWith('Style:')) continue;
-		// Name của Aegisub không chứa ',' nhưng file từ tool khác thì có → hiểu cặp "..."
-		const styleValues = splitAssFields(line.slice('Style:'.length), Infinity, true).map(f => f.trim());
+		// Tách thô bằng ',', không hiểu "..." (C7 — giống hệt parser() cũ)
+		const styleValues = splitAssFields(line.slice('Style:'.length)).map(f => f.trim());
 		/** @type {parsedDataFormat.style} */
 		const style = {};
 		styleFormat.forEach((styleField, styleIndex) => {
