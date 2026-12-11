@@ -495,8 +495,7 @@ function validateAndNormalizeStyle(style) {
 
 	// Vòng xét các style có key có dữ liệu
 	for (const key of REQUIRED_STYLE_KEYS) {
-		// Dòng dưới này có vẻ thừa? để lại. sau này có thể dùng giải pháp thế defaultValue thay vì xóa toàn style
-		// update: chỉ dùng defaultValue cho giá trị số
+		// dùng defaultValue cho giá trị số
 		const defaultValue = FALLBACK_DEFAULT_STYLE[key]; 
 		const defaultType = typeof defaultValue;
 		switch (defaultType) {
@@ -971,6 +970,61 @@ export function parser(doStripTags = false, rawText) {
 	utils.log(`${parserLogPrefix} Đã xử lí xong.`, parsedData);	
 	return parsedData;
 }
+
+/** [Manual edit] Hàm đọc text của file Aegisub (v2)
+ * (theo hướng chia rawText theo section trước khi chia theo line)
+ * (viết lại dựa trên parser gốc, altParser vibe code).
+ * @param {string} rawText Nội dung file ASS đầu vào dưới dạng text.
+ * @param {boolean} doStripTags Chế độ xử lí tag cho processLineText()
+ *   truthy (true, 1, 'x'...) → STRIP: xóa hết tag trong text (như Aegisub strip tags, marker \N/\h/\n giữ nguyên văn);
+ *   falsy (false, 0, undefined, null, NaN, ''...) → xử lí tất cả tag như bình thường (mặc định).
+ * @returns {parsedDataFormat.global} Object chứa dữ liệu parser đã chuẩn hóa và CSS tương ứng.
+ */
+export function parserV2(rawText, doStripTags = false) {
+	// Đưa doStripTags ra sau, vì nó ko phải đầu vào chính, và có thể bỏ null nó mà ko ảnh hưởng.
+
+	/** Dữ liệu đầu ra từ tệp phụ đề.
+	 * 
+	 * Info lưu dưới dạng obj do file sub có cấu trúc key: value
+	 * 
+	 * Styles lưu dưới dạng object key = tên style (tra theo tên; file khai báo trùng tên thì
+	 * bản sau thắng). Events lưu dưới dạng array do có thứ tự thời gian, và trong Lua Automation
+	 * của Aegisub cũng xử lí tương tự.
+	 * @type {parsedDataFormat.global} */
+	const parsedData = { info: {}, styles: {}, events: [], styleCss: {}, lineCss: [] };
+	if (!rawText) {
+		utils.warn(`${parserLogPrefix} Đã có ai làm gì đâu? Đã làm gì đâu? (cố ý nạp rawText trống?)`);
+		return parsedData;
+	}
+	
+	/** Bộ dữ liệu (obj) ghi giá trị mặc định của .info khi file ko khai báo */
+	const FALLBACK_INFO = {
+		// Khóa wrapStyle = 2 (theo tagProcess.)
+		WrapStyle: 2,
+		// PlayRes, ScaleBordShad.
+		PlayResX: 640,
+		PlayResY: 480,
+		ScaledBorderAndShadow: false,
+	};
+
+	/** Bộ hàm (obj function) Chuẩn hóa các key quan trọng của info, trừ LayoutRes.
+	 * 
+	 * Do đó cần phần phía sau bộ hàm này để xử lí nốt LayoutRes.
+	 * @type {Object<string, (v: string) => any>}
+	*/
+	const INFO_VALIDATOR = {
+		'WrapStyle': v => utils.parseClampedNum(true, v, 0, 0, 3),
+		'PlayResX': v => utils.parseClampedNum(true, v, 640, 1),
+		'PlayResY': v => utils.parseClampedNum(true, v, 480, 1),
+		'LayoutResX': v => utils.parseClampedNum(true, v, NaN, 1),
+		'LayoutResY': v => utils.parseClampedNum(true, v, NaN, 1),
+		'ScaledBorderAndShadow': v => v === 'yes',
+	};
+	// to-do: tiếp theo chỗ này là gì? splitAssSections đang có vấn đề?
+
+}
+
+
 
 // ============================================================================================
 // altParser — bản refactor thử nghiệm: chia rawText theo SECTION trước, rồi mới chia theo line.
