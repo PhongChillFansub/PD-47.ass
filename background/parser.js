@@ -971,3 +971,271 @@ export function parser(doStripTags = false, rawText) {
 	utils.log(`${parserLogPrefix} Đã xử lí xong.`, parsedData);	
 	return parsedData;
 }
+
+// ============================================================================================
+// altParser — bản refactor thử nghiệm: chia rawText theo SECTION trước, rồi mới chia theo line.
+// Chưa được dùng ở đâu; giữ parser() cũ nguyên vẹn để đối chiếu output.
+// to-do (parser.js:676) là chính việc này.
+// ============================================================================================
+
+/** Giá trị mặc định của parsedData.info khi file không khai báo (khớp parser()).
+ * @readonly
+ */
+const DEFAULT_INFO = { WrapStyle: 0, PlayResX: 640, PlayResY: 480, ScaledBorderAndShadow: false };
+
+/** Cách chuẩn hóa từng key của [Script Info] ngay khi đọc. Key không có trong bảng thì giữ
+ * nguyên chuỗi. Gom thành bảng để không phải viết lại chuỗi ternary của parser().
+ * @type {Object<string, (v: string) => any>}
+ */
+const INFO_NORMALIZERS = {
+	'WrapStyle': v => utils.parseClampedNum(true, v, 0, 0, 3),
+	'PlayResX': v => utils.parseClampedNum(true, v, 640, 1),
+	'PlayResY': v => utils.parseClampedNum(true, v, 480, 1),
+	'LayoutResX': v => utils.parseClampedNum(true, v, NaN, 1),
+	'LayoutResY': v => utils.parseClampedNum(true, v, NaN, 1),
+	'ScaledBorderAndShadow': v => v === 'yes',
+};
+
+/** Chốt LayoutRes rồi seed style "Default" — bản module-level của closure cùng tên trong parser().
+ * Gọi 2 lần (sau [Script Info] và cuối file); `??=` giữ nguyên bản đã seed ở lần đầu.
+ * @param {parsedDataFormat.global} parsedData Object đang dựng.
+ * @param {boolean} hasLayoutResX File có khai báo LayoutResX hợp lệ không.
+ * @param {boolean} hasLayoutResY File có khai báo LayoutResY hợp lệ không.
+ */
+function finishLayoutRes(parsedData, hasLayoutResX, hasLayoutResY) {
+	if (!hasLayoutResX || !hasLayoutResY) {
+		parsedData.info.LayoutResX = parsedData.info.PlayResX;
+		parsedData.info.LayoutResY = parsedData.info.PlayResY;
+	}
+	parsedData.styles[DEFAULT_STYLE_NAME] ??= { ...FALLBACK_DEFAULT_STYLE };
+	parsedData.styleCss[DEFAULT_STYLE_NAME] ??=
+		styleToCss(parsedData.styles[DEFAULT_STYLE_NAME], parsedData.info);
+}
+
+/** Tách field của 1 dòng ASS theo dấu `,`. **Không** xử lí dấu nháy kép — cố ý giống hệt
+ * `line.split(',')` của parser() cũ, để kết quả 2 bản khớp nhau (C7: file có
+ * `Style: "My,Style",...` sẽ bị tách sai ở cả 2 bản như nhau).
+ *
+ * Hàm này cũng KHÔNG trim: người gọi tự trim field nào cần. Lý do: field cuối của dòng
+ * `Dialogue:` là Text, mà space cuối dòng là dữ liệu thật (parser() cũ giữ nguyên).
+ * @param {string} text Chuỗi sau khi bỏ tiền tố ("Style:" / "Dialogue:" / "Format:").
+ * @param {number} [limit=Infinity] Số field tối đa; field cuối nuốt phần còn lại.
+ * @returns {string[]} Mảng field thô (chưa trim).
+ */
+function splitAssFields(text, limit = Infinity) {
+	/** @type {string[]} */
+	const out = [];
+	let cur = '';
+	for (let i = 0; i < text.length; i++) {
+		if (text[i] === ',' && out.length < limit - 1) {
+			out.push(cur); cur = '';
+			continue;
+		}
+		cur += text[i];
+	}
+	out.push(cur);
+	return out;
+}
+
+/** Tách rawText thành các section theo heading `[...]`, giữ nguyên thứ tự xuất hiện.
+ * Nhờ biết trước section nào đứng trước section nào, bản này bỏ được các cờ mà parser() cũ phải
+ * cài trong vòng lặp: currentSection, skipEventsSection, stylesSectionSeen.
+ * @param {string} rawText Nội dung file ASS.
+ * @returns {Array<{name: string, lines: string[]}>} name = heading kèm ngoặc (vd '[Events]');
+ *   name = '' là phần đầu file trước heading đầu tiên.
+ */
+function splitAssSections(rawText) {
+	/** @type {Array<{name: string, lines: string[]}>} */
+	const sections = [];
+	let cur = { name: '', lines: [] };
+	for (const rawLine of rawText.split(/\r?\n/)) {
+		const line = rawLine.trimStart();
+		if (line.startsWith('[') && line.endsWith(']')) {
+			if (cur.name || cur.lines.length) sections.push(cur);
+			cur = { name: line.trim(), lines: [] };
+			continue;
+		}
+		cur.lines.push(line);
+	}
+	if (cur.name || cur.lines.length) sections.push(cur);
+	return sections;
+}
+
+/** Đọc các dòng [Script Info] vào parsedData.info.
+ * @param {string[]} lines Các dòng của section.
+ * @param {parsedDataFormat.global} parsedData Object đang dựng.
+ * @returns {{hasLayoutResX: boolean, hasLayoutResY: boolean}} File có khai báo LayoutRes hợp lệ
+ *   theo từng trục không (trả về thay vì ghi ra ngoài qua object).
+ */
+function readScriptInfo(lines, parsedData) {
+	let hasLayoutResX = false, hasLayoutResY = false;
+	for (const line of lines) {
+		if (!line || line.startsWith(';')) continue;
+		const [, key, value] = line.match(/^([^:]+):(.*)$/) || [];
+		if (!key) continue;
+		const k = key.trim(), v = value.trim();
+		const normalize = INFO_NORMALIZERS[k];
+		parsedData.info[k] = normalize ? normalize(v) : v; // key khác: giữ nguyên chuỗi
+		if (k === 'LayoutResX') hasLayoutResX = Number.isFinite(parsedData.info.LayoutResX);
+		if (k === 'LayoutResY') hasLayoutResY = Number.isFinite(parsedData.info.LayoutResY);
+		if (k === 'ScriptType' && v !== 'v4.00+') {
+			utils.warn(`${parserLogPrefix} Tin... File chuẩn chưa em? (Extension ko hỗ trợ tốt với ScriptType=${v})`);
+		}
+	}
+	return { hasLayoutResX, hasLayoutResY };
+}
+
+/** Đọc 1 section [V4+ Styles]: dòng `Format:` chốt thứ tự field, dòng `Style:` thành 1 style.
+ * Style hợp lệ ghi vào parsedData.styles + styleCss ngay (đối xứng events/lineCss).
+ * @param {string[]} lines Các dòng của section.
+ * @param {parsedDataFormat.global} parsedData Object đang dựng.
+ * @param {string[]} format Thứ tự field đang dùng (từ section Styles trước, nếu section này
+ *   không có dòng Format:) — truyền vào để giữ đúng hành vi của parser() cũ.
+ * @returns {string[]} Thứ tự field sau khi đọc section (mảng mới nếu section có Format:).
+ */
+function readStyles(lines, parsedData, format) {
+	let styleFormat = format;
+	for (const line of lines) {
+		if (!line || line.startsWith(';')) continue;
+		if (line.startsWith('Format:')) {
+			styleFormat = splitAssFields(line.slice('Format:'.length)).map(f => f.trim());
+			continue;
+		}
+		if (!line.startsWith('Style:')) continue;
+		// Tách thô bằng ',', không hiểu "..." (C7 — giống hệt parser() cũ)
+		const styleValues = splitAssFields(line.slice('Style:'.length)).map(f => f.trim());
+		/** @type {parsedDataFormat.style} */
+		const style = {};
+		styleFormat.forEach((styleField, styleIndex) => {
+			style[toCamelCase(styleField, styleField.includes('Font') ? [0, 4] : [0])] = styleValues[styleIndex] || '';
+		});
+		if (!validateAndNormalizeStyle(style)) {
+			utils.log(`${parserLogPrefix} Phát hiện style lỗi, bỏ qua.`, style);
+			continue;
+		}
+		parsedData.styles[style.name] = style; // last-wins, kể cả name=''
+		parsedData.styleCss[style.name] = styleToCss(style, parsedData.info);
+	}
+	return styleFormat;
+}
+
+/** Ghép dòng bị ngắt vào dòng `Dialogue:` ngay trước nó trong 1 section [Events].
+ *
+ * Khác parser() cũ: ở đó MỌI dòng không bắt đầu bằng Dialogue:/Comment:/Format: đều bị coi là
+ * dòng nối tiếp, nên một dòng rác (kể cả dòng `;` credit) làm pop mất 1 Dialogue hợp lệ. Ở đây
+ * chỉ nối khi dòng trước đúng là Dialogue, và `;` / dòng trống bị bỏ qua trước tiên.
+ * @param {string[]} lines Các dòng của section [Events].
+ * @returns {string[]} Chỉ còn các dòng bắt đầu bằng Dialogue:/Comment:/Format: (đã ghép).
+ */
+function joinWrappedDialogueLines(lines) {
+	/** @type {string[]} */
+	const out = [];
+	for (const line of lines) {
+		if (!line || line.startsWith(';')) continue; // dòng trống / credit: parser() cũ cũng bỏ qua
+		const isPrefixed = /^(Dialogue|Comment|Format):/.test(line);
+		const prevIsDialogue = out.length > 0 && out[out.length - 1].startsWith('Dialogue:');
+		if (!isPrefixed && prevIsDialogue) {
+			out[out.length - 1] += '\n' + line; // nối vào dòng Dialogue ngay trước
+			continue;
+		}
+		if (isPrefixed) out.push(line);
+		// Dòng không tiền tố mà trước đó không phải Dialogue → rác, bỏ (giống parser() cũ).
+	}
+	return out;
+}
+
+/** Đọc 1 section [Events] thành parsedData.events + lineCss.
+ * @param {string[]} lines Các dòng của section.
+ * @param {parsedDataFormat.global} parsedData Object đang dựng.
+ * @param {boolean} doStripTags Chế độ của processLineText().
+ * @param {string[]} format Thứ tự field đang dùng (từ section Events trước) — xem readStyles().
+ * @returns {string[]} Thứ tự field sau khi đọc section.
+ */
+function readEvents(lines, parsedData, doStripTags, format) {
+	let eventFormat = format;
+	let missingFormatWarned = false;
+	for (const line of joinWrappedDialogueLines(lines)) {
+		if (line.startsWith('Format:')) {
+			eventFormat = splitAssFields(line.slice('Format:'.length)).map(f => f.trim()).filter(Boolean);
+			missingFormatWarned = false;
+			continue;
+		}
+		if (!line.startsWith('Dialogue:')) continue; // Comment: bỏ qua
+		if (eventFormat.length === 0) {
+			if (!missingFormatWarned) {
+				utils.warn(`${parserLogPrefix} [Events] thiếu dòng Format: — bỏ qua các dòng Dialogue chưa có Format.`);
+				missingFormatWarned = true;
+			}
+			continue;
+		}
+		// Field cuối (Text) nuốt phần còn lại → luôn đúng số field trong Format kể cả khi dòng
+		// Dialogue có ít/nhiều dấu phẩy hơn Format. Field cuối KHÔNG trim (space cuối là dữ liệu).
+		const eventValues = splitAssFields(line.slice('Dialogue:'.length), eventFormat.length);
+		for (let i = 0; i < eventValues.length - 1; i++) eventValues[i] = eventValues[i].trim();
+		/** @type {parsedDataFormat.event} */
+		const orgline = {};
+		eventFormat.forEach((eventField, eventIndex) => {
+			const eventValue = eventValues[eventIndex] || '';
+			if (eventField === 'Start' || eventField === 'End') {
+				orgline[eventField.toLowerCase() + 'Time'] = convertTimeStringToMs(eventValue);
+			}
+			orgline[toCamelCase(eventField)] = eventValue;
+		});
+		orgline.raw = line;
+		// Style không có trong file → quy về "Default" đã seed sẵn, để dữ liệu gửi renderer tự đúng.
+		if (!Object.hasOwn(parsedData.styles, orgline.style)) {
+			utils.warn(`${parserLogPrefix} Style "${orgline.style}" không có trong file, dùng "${DEFAULT_STYLE_NAME}".`, orgline);
+			orgline.style = DEFAULT_STYLE_NAME;
+		}
+		parsedData.events.push(orgline);
+		parsedData.lineCss.push(
+			classify(processLineText(doStripTags, orgline.text), styleForLine(orgline, parsedData))
+		);
+	}
+	return eventFormat;
+}
+
+/** Bản refactor thử nghiệm của parser(): chia rawText theo section trước, mỗi section 1 hàm.
+ * Chưa thay parser() — chạy được song song để so output.
+ * @param {boolean} doStripTags Xem parser().
+ * @param {string} rawText Nội dung file ASS đầu vào.
+ * @returns {parsedDataFormat.global} Cùng shape với parser().
+ */
+export function altParser(doStripTags = false, rawText) {
+	const parsedData = { info: { ...DEFAULT_INFO }, styles: {}, events: [], styleCss: {}, lineCss: [] };
+	if (!rawText) {
+		utils.warn(`${parserLogPrefix} Đã có ai làm gì đâu? Đã làm gì đâu? (cố tình nạp rawText trống?)`);
+		return parsedData;
+	}
+
+	const sections = splitAssSections(rawText);
+	// Lượt 1: [Script Info] xong mới chốt LayoutRes, vì styleToCss() ở [V4+ Styles] cần nó.
+	const infoLines = sections.filter(s => s.name === '[Script Info]').flatMap(s => s.lines);
+	const { hasLayoutResX, hasLayoutResY } = readScriptInfo(infoLines, parsedData);
+	finishLayoutRes(parsedData, hasLayoutResX, hasLayoutResY);
+
+	// Lượt 2: duyệt section theo đúng thứ tự trong file. [Events] chỉ được đọc khi đã thấy
+	// [V4+ Styles] phía trước — file ngược thứ tự thì bỏ section đó thay vì parse ra dữ liệu sai.
+	let stylesSeen = false;
+	/** @type {string[]} */
+	let styleFormat = [];
+	/** @type {string[]} */
+	let eventFormat = [];
+	for (const { name, lines } of sections) {
+		if (name === '[V4+ Styles]') {
+			stylesSeen = true;
+			styleFormat = readStyles(lines, parsedData, styleFormat);
+		} else if (name === '[V4 Styles]') {
+			utils.warn(`${parserLogPrefix} File dùng [V4 Styles] (v4.00) — chỉ hỗ trợ [V4+ Styles]; bỏ qua toàn bộ style của file.`);
+		} else if (name === '[Events]') {
+			if (!stylesSeen) {
+				utils.warn(`${parserLogPrefix} [Events] đứng trước [V4+ Styles] — bỏ qua section Events này (file không theo chuẩn Aegisub).`);
+				continue;
+			}
+			eventFormat = readEvents(lines, parsedData, doStripTags, eventFormat);
+		}
+	}
+	finishLayoutRes(parsedData, hasLayoutResX, hasLayoutResY); // giữ info nhất quán cả khi file không có [V4+ Styles]
+	utils.log(`${parserLogPrefix} Đã xử lí xong.`, parsedData);
+	return parsedData;
+}
