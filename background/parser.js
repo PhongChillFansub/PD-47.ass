@@ -1,4 +1,4 @@
-// v0.1.0 12dec26
+// v0.1.0 13dec26
 // beta mode
 "use strict";
 // Chức năng: xử lí kế tiếp, giai đoạn từ có file sub thô (rawText) đến cấu trúc JS (parsedData) và CSS trung gian (globalCss, styleCss, lineCss).
@@ -454,7 +454,7 @@ function styleForLine(orgline, parsedData) {
 	return parsedData.styleCss[orgline.style] ?? parsedData.styleCss[DEFAULT_STYLE_NAME];
 }
 
-// Phần hàm bổ trợ cho parser(), và chính nó
+// Phần hàm bổ trợ, mô đun, và hàm chính parserV2()
 /** [arena.ai] Chuyển tên trường từ định dạng ASS sang camelCase để sử dụng làm key JavaScript.
  * Ví dụ: "Fontname" -> "fontName", "PrimaryColour" -> "primaryColour".
  *
@@ -662,6 +662,232 @@ function styleToCss (style, info = {}) {
 	return { lineSub, segmentSub };
 	
 }
+
+// Mô-đun parseInfos của parserV2
+/** [Manual edit] Hàm mô đun cho parserV2: tách file sub theo các đầu mục (vd: [Events])
+ * 
+ * Chạy đọc qua từng dòng trong file sub, lượt 1.
+ * @param {string} rawText Nội dung file sub thô (đầu vào parserV2)
+ * @returns {{info: string[], styles: string[], events: string[]}} Đầu ra trực tiếp là array các line trong 3 mục chuẩn.
+*/
+function splitRawToSection(rawText) {
+	/** Đầu ra dự kiến
+	 * @type {{info: string[], styles: string[], events: string[]}} 
+	*/
+	const out = { info: [], styles: [], events: [] };
+	/** Bộ giá trị dự kiến cho từng đầu mục trong file Aegisub.
+	 * 
+	 * Chỉ hỗ trợ V4+ Styles (update đến chuẩn đầu ra của Aegisub 3.5.1, VSFilter)
+	 */
+	const SECTION_HEADER = {
+		'[Script Info]': 'info',
+		'[V4+ Styles]': 'styles',
+		'[Events]': 'events',
+		// '[V4 Styles]': null,
+		// '[Fonts]': null,
+	};
+	/** Trạng thái đầu mục hiện tại. */
+	let group = null;
+	/** Chạy vòng lặp trên mỗi dòng để đưa chúng vào các mục */
+	for (const rawLine of rawText.split(/\r?\n/)) {
+		/** Heading dự kiến. */
+		const heading = rawLine.trim();
+		if (heading.startsWith('[') && heading.endsWith(']')) {
+			if (Object.hasOwn(SECTION_HEADER, heading)) {
+				group = SECTION_HEADER[heading];
+			} else {
+				// reset group về null, tắt ghi nội dung dòng
+				group = null;
+				utils.warn(`${parserLogPrefix} Ghi nhận đầu mục khác: ${heading}. Tự động bỏ qua nội dung mục này.`);
+				utils.warn(`${parserLogPrefix} Chú ý: Extension chỉ hỗ trợ chuẩn đầu ra của Aegisub 3.5.1, VSFilter.`);
+			}
+			continue;
+		}
+		// Chỉ ghi nội dung dòng vào các mục định trước, các mục khác bỏ qua.
+		if (group) out[group].push(rawLine);
+	}
+	return out;
+}
+/** [Manual edit] Hàm mô đun cho parserV2: xử lí phần Script Info 
+ * @param {string[]} info Các dòng của section. Chú ý: array này có thể trống.
+ * @returns {parsedDataFormat.info} Ghi vào parsedData.info
+*/
+function parseInfos(info) {
+	/** Đầu ra dự kiến. Ghi trước bằng bộ giá trị mặc định, phòng khi file ko khai báo
+	 * @type {parsedDataFormat.info}
+	 */
+	const parsedInfo = {
+		// Khóa wrapStyle = 2 (theo tagProcess) nếu file ko có.
+		WrapStyle: 2,
+		// ScaleBordShad.
+		ScaledBorderAndShadow: false,
+	};
+	/** Bộ hàm (obj function) chuẩn hóa các key quan trọng của info, trừ LayoutRes.
+	 * 
+	 * Do đó cần phần phía sau bộ hàm này để xử lí nốt LayoutRes.
+	 * @type {Object<string, (v: string) => any>}
+	*/
+	const INFO_VALIDATOR = {
+		'WrapStyle': v => utils.parseClampedNum(true, v, 0, 0, 3),
+		'PlayResX': v => utils.parseClampedNum(true, v, NaN, 1),
+		'PlayResY': v => utils.parseClampedNum(true, v, NaN, 1),
+		'LayoutResX': v => utils.parseClampedNum(true, v, NaN, 1),
+		'LayoutResY': v => utils.parseClampedNum(true, v, NaN, 1),
+		'ScaledBorderAndShadow': v => v === 'yes',
+	};
+	for (const line of info) {
+		// Bỏ qua dòng ghi tên phần mềm. Sau này có thể tìm trong các dòng này để biết tên phần mềm sửa file?
+		if (!line || line.startsWith(';')) continue;
+		// Lấy các dòng có dạng <key>:<value>, ko có key thì bỏ qua
+		const [, key, value] = line.match(/^([^:]+):(.*)$/) || [];
+		if (!key) continue;
+		// Sau đó thì trim, gọi bộ hàm chuẩn hóa, và chuẩn hóa (trừ 2 LayoutRes).
+		const k = key.trim(), v = value.trim();
+		const normalize = INFO_VALIDATOR[k];
+		parsedInfo[k] = normalize ? normalize(v) : v;
+		if (k === 'ScriptType' && v !== 'v4.00+') {
+			utils.warn(`${parserLogPrefix} Tin... File chuẩn chưa em?: ${v}`);
+			utils.warn(`${parserLogPrefix} (Extension chỉ hỗ trợ chuẩn đầu ra của Aegisub 3.5.1, VSFilter.)`);
+		}
+	}
+	// Chuẩn hóa PlayRes, LayoutRes sau vòng lặp.
+	// File khai 1 trục → suy trục kia theo 4:3, đặc biệt 1280↔1024. Không trục nào → 384x288.
+	if (!(parsedInfo.PlayResX > 0) && !(parsedInfo.PlayResY > 0)) {
+		parsedInfo.PlayResX = 640;
+		parsedInfo.PlayResY = 480;
+	} else if (!(parsedInfo.PlayResY > 0)) {
+		parsedInfo.PlayResY = (parsedInfo.PlayResX === 1280) ? 1024 : Math.floor(parsedInfo.PlayResX * 3 / 4);
+	} else if (!(parsedInfo.PlayResX > 0)) {
+		parsedInfo.PlayResX = (parsedInfo.PlayResY === 1024) ? 1280 : Math.floor(parsedInfo.PlayResY * 4 / 3);
+	}
+	// Không có video nên bù bằng PlayRes (VSFilter cũng lấy video size khi không có LayoutRes).
+	if (!(parsedInfo.LayoutResX > 0) || !(parsedInfo.LayoutResY > 0)) {
+		parsedInfo.LayoutResX = parsedInfo.PlayResX;
+		parsedInfo.LayoutResY = parsedInfo.PlayResY;
+	}
+	return parsedInfo;
+}
+
+// Mô-đun parseStyles của parserV2
+/** [arena.ai] Thứ tự field của 1 dòng `Format:` chuẩn Aegisub 3.5.1 (nguyên văn hoa/thường như file ghi). */
+const CANON_STYLE_FIELDS = [
+	'Name', 'Fontname', 'Fontsize', 
+	'PrimaryColour', 'SecondaryColour', 'OutlineColour', 'BackColour', 
+	'Bold', 'Italic', 'Underline', 'StrikeOut', 
+	'ScaleX', 'ScaleY', 'Spacing', 'Angle', 'BorderStyle', 
+	'Outline', 'Shadow', 'Alignment', 'MarginL', 'MarginR', 'MarginV', 'Encoding'
+];
+const CANON_EVENT_FIELDS = [
+	'Layer', 'Start', 'End', 'Style', 'Name', 'MarginL', 'MarginR', 'MarginV', 'Effect', 'Text'
+];
+/** [arena.ai] Key camelCase tương ứng, tính 1 lần lúc nạp module (khỏi gọi toCamelCase trong vòng lặp dòng). */
+const STYLE_KEYS = CANON_STYLE_FIELDS.map(f => toCamelCase(f, f.includes('Font') ? [0, 4] : [0]));
+const EVENT_KEYS = CANON_EVENT_FIELDS.map(f => toCamelCase(f));
+/** [arena.ai] Chốt thứ tự field của 1 section từ dòng `Format:`.
+ * Chỉ nhận đúng canon Aegisub 3.5.1: trim từng field, bỏ field rỗng, PHÂN BIỆT hoa/thường
+ * (`start` ≠ `Start`). Dòng `Format:` đầu tiên trong section phải khớp, nếu ko thì bỏ toàn section.
+ * Các dòng Format sau đó (nếu có) bị bỏ qua.
+ * @param {string} formatLine Chỉ được phép đưa dòng Format vào.
+ * @param {string[]} canonFields Thứ tự field chuẩn (CANON_*_FIELDS).
+ * @param {string[]} canonKeys Key camelCase tương ứng (STYLE_KEYS / EVENT_KEYS).
+ * @param {string} sectionName Tên section để ghi cảnh báo (vd '[Events]').
+ * @returns {string[]|null} canonKeys nếu hợp lệ, null nếu section phải bỏ.
+ */
+function resolveSectionFormatKeys(formatLine, canonFields, canonKeys, sectionName) {
+	if (!formatLine.startsWith('Format:')) {
+		utils.warn(`${parserLogPrefix} Dùng hàm xử lí dòng Format với các dòng khác???`);
+		return null;
+	}
+	// Trong dòng format ko field nào đc có dấu phẩy.
+	const fields = formatLine.slice('Format:'.length).split(',').map(f => f.trim());
+	// Nếu khác số lượng fields, hoặc có fields khác tên => khác chuẩn.
+	if (fields.length !== canonFields.length || fields.some((f, i) => f !== canonFields[i])) {
+		utils.warn(`${parserLogPrefix} ${sectionName}: dòng Format: khác chuẩn Aegisub 3.5.1 — bỏ toàn bộ section.`, formatLine);
+		return null;
+	}
+	return canonKeys;
+}
+/** [Manual edit] Hàm mô đun cho parserV2: xử lí phần Styles
+ * @param {string[]} styleLines Các dòng của section. Chú ý: array này có thể trống.
+ * @param {parsedDataFormat.info} readonlyInfo parsedData.info, chỉ đọc, cho styleToCss
+ * @returns {[
+ * Object<string, parsedDataFormat.style>,
+ * Object<string, {
+ * 	lineSub: parsedDataFormat.lineSubCss, 
+ * 	segmentSub: parsedDataFormat.segmentSubCss
+ * }>
+ * ]} [parsedData.styles, parsedData.styleCss]
+ */
+function parseStyles(styleLines, readonlyInfo) {
+	/** Đặt array lưu keys cho style */
+	let keys = null;
+	/** Đầu ra dự kiến thứ nhất. Ghi style Default trước
+	 * @type {Object<string, parsedDataFormat.style>}
+	 */
+	const parsedStyle = { [DEFAULT_STYLE_NAME]: { ...FALLBACK_DEFAULT_STYLE } };
+	/** Đầu ra dự kiến thứ hai. Ghi style Default trước
+	 * @type {Object<string, {
+	 * 	lineSub: parsedDataFormat.lineSubCss, 
+	 * 	segmentSub: parsedDataFormat.segmentSubCss
+	 * }>}
+	 */
+	const parsedStyleCss = {
+		[DEFAULT_STYLE_NAME]: styleToCss(FALLBACK_DEFAULT_STYLE, readonlyInfo),
+	};
+	for (const line of styleLines) {
+		// trim trước khi xử lí
+		const styleLine = line.trimStart();
+		// Nếu là dòng format thì đặt keys.
+		if (styleLine.startsWith('Format:')) {
+			if (keys) continue;   // chỉ dòng Format: đầu tiên được đọc
+			keys = resolveSectionFormatKeys(styleLine, CANON_STYLE_FIELDS, STYLE_KEYS, '[V4+ Styles]');
+			if (!keys) {
+				// Bỏ qua dòng warn ở đây do đã có warn trong hàm resolveSectionFormatKeys
+				// utils.warn(`${parserLogPrefix} Lỗi dòng format ko chuẩn, bỏ qua toàn bộ section.`);
+				return [parsedStyle, parsedStyleCss];
+			}
+			continue;
+		}
+		// Kiểm tra ngay dòng đầu tiên ko phải Format: phải có keys để xử lí.
+		// Nếu ko thì bỏ qua toàn section, trả về trống
+		// Do đó yêu cầu dòng format phải đứng đầu trong section, ngay sau đầu mục [V4+ Styles]
+		if (!keys) {
+			utils.warn(`${parserLogPrefix} Lỗi không có format, bỏ qua toàn bộ section.`);
+			return [parsedStyle, parsedStyleCss];
+		}
+		// Bỏ qua mọi dòng ko có dấu style. Xử lí events sẽ ko dùng thế này do rủi ro gặp dòng bị cắt dở.
+		if (!styleLine.startsWith('Style:')) continue;
+		
+		// Tách thô bằng ',', không tính dấu ngoặc kép. (chủ ý)
+		// Các style đã được Aegisub xử lí trước để ko chứa dấu phẩy, 
+		// nên mọi dấu phẩy thừa là do sửa thủ công => loại bỏ style.
+		// to-check trong thực tế: 
+		// có thể trường Name cho phép dấu cách và phân biệt? (vd: "a" phân biệt với "a ")
+		const styleValues = styleLine.slice('Style:'.length).split(',').map(f => f.trim());
+		if (styleValues.length !== keys.length) {
+			utils.warn(`${parserLogPrefix} Style "${styleValues[0]}" có ${styleValues.length} field, ko đủ ${keys.length} — bỏ qua.`, styleLine);
+			continue;
+		}
+		/** Đầu ra dự kiến thứ nhất (cùa từng style, trước khi push vào parsedStyle)
+		 * @type {parsedDataFormat.style}
+		 */
+		const style = {};
+		keys.forEach((key, styleIndex) => {
+			style[key] = styleValues[styleIndex] || '';
+		});
+		if (!validateAndNormalizeStyle(style)) {
+			utils.log(`${parserLogPrefix} Phát hiện style lỗi, bỏ qua style này.`, style);
+			continue;
+		}
+		parsedStyle[style.name] = style; // last-wins, kể cả name=''
+		parsedStyleCss[style.name] = styleToCss(style, readonlyInfo);
+	}
+	return [parsedStyle, parsedStyleCss];
+}
+
+// to-do: tiếp chỗ parseEvent
+
+
 // Mẫu text của các line [Events] trong file sub
 // [Events]
 // Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -975,207 +1201,6 @@ export function parser(doStripTags = false, rawText) {
 
 
 
-/** [Manual edit] Hàm mô đun cho parserV2: tách file sub theo các đầu mục (vd: [Events])
- * 
- * Chạy đọc qua từng dòng trong file sub, lượt 1.
- * @param {string} rawText Nội dung file sub thô (đầu vào parserV2)
- * @returns {{info: string[], styles: string[], events: string[]}} Đầu ra trực tiếp là array các line trong 3 mục chuẩn.
-*/
-function splitRawToSection(rawText) {
-	/** Đầu ra dự kiến
-	 * @type {{info: string[], styles: string[], events: string[]}} 
-	*/
-	const out = { info: [], styles: [], events: [] };
-	/** Bộ giá trị dự kiến cho từng đầu mục trong file Aegisub.
-	 * 
-	 * Chỉ hỗ trợ V4+ Styles (update đến chuẩn đầu ra của Aegisub 3.5.1, VSFilter)
-	 */
-	const SECTION_HEADER = {
-		'[Script Info]': 'info',
-		'[V4+ Styles]': 'styles',
-		'[Events]': 'events',
-		// '[V4 Styles]': null,
-		// '[Fonts]': null,
-	};
-	/** Trạng thái đầu mục hiện tại. */
-	let group = null;
-	/** Chạy vòng lặp trên mỗi dòng để đưa chúng vào các mục */
-	for (const rawLine of rawText.split(/\r?\n/)) {
-		/** Heading dự kiến. */
-		const heading = rawLine.trim();
-		if (heading.startsWith('[') && heading.endsWith(']')) {
-			if (Object.hasOwn(SECTION_HEADER, heading)) {
-				group = SECTION_HEADER[heading];
-			} else {
-				// reset group về null, tắt ghi nội dung dòng
-				group = null;
-				utils.warn(`${parserLogPrefix} Ghi nhận đầu mục khác: ${heading}. Tự động bỏ qua nội dung mục này.`);
-				utils.warn(`${parserLogPrefix} Chú ý: Extension chỉ hỗ trợ chuẩn đầu ra của Aegisub 3.5.1, VSFilter.`);
-			}
-			continue;
-		}
-		// Chỉ ghi nội dung dòng vào các mục định trước, các mục khác bỏ qua.
-		if (group) out[group].push(rawLine);
-	}
-	return out;
-}
-/** [Manual edit] Hàm mô đun cho parserV2: xử lí phần Script Info 
- * @param {string[]} info Các dòng của section. Chú ý: array này có thể trống.
- * @returns {parsedDataFormat.info} Ghi vào parsedData.info
-*/
-function parseInfo(info) {
-	/** Đầu ra dự kiến. Ghi trước bằng bộ giá trị mặc định, phòng khi file ko khai báo
-	 * @type {parsedDataFormat.info}
-	 */
-	const parsedInfo = {
-		// Khóa wrapStyle = 2 (theo tagProcess) nếu file ko có.
-		WrapStyle: 2,
-		// ScaleBordShad.
-		ScaledBorderAndShadow: false,
-	};
-	/** Bộ hàm (obj function) chuẩn hóa các key quan trọng của info, trừ LayoutRes.
-	 * 
-	 * Do đó cần phần phía sau bộ hàm này để xử lí nốt LayoutRes.
-	 * @type {Object<string, (v: string) => any>}
-	*/
-	const INFO_VALIDATOR = {
-		'WrapStyle': v => utils.parseClampedNum(true, v, 0, 0, 3),
-		'PlayResX': v => utils.parseClampedNum(true, v, NaN, 1),
-		'PlayResY': v => utils.parseClampedNum(true, v, NaN, 1),
-		'LayoutResX': v => utils.parseClampedNum(true, v, NaN, 1),
-		'LayoutResY': v => utils.parseClampedNum(true, v, NaN, 1),
-		'ScaledBorderAndShadow': v => v === 'yes',
-	};
-	for (const line of info) {
-		// Bỏ qua dòng ghi tên phần mềm. Sau này có thể tìm trong các dòng này để biết tên phần mềm sửa file?
-		if (!line || line.startsWith(';')) continue;
-		// Lấy các dòng có dạng <key>:<value>, ko có key thì bỏ qua
-		const [, key, value] = line.match(/^([^:]+):(.*)$/) || [];
-		if (!key) continue;
-		// Sau đó thì trim, gọi bộ hàm chuẩn hóa, và chuẩn hóa (trừ 2 LayoutRes).
-		const k = key.trim(), v = value.trim();
-		const normalize = INFO_VALIDATOR[k];
-		parsedInfo[k] = normalize ? normalize(v) : v;
-		if (k === 'ScriptType' && v !== 'v4.00+') {
-			utils.warn(`${parserLogPrefix} Tin... File chuẩn chưa em?: ${v}`);
-			utils.warn(`${parserLogPrefix} (Extension chỉ hỗ trợ chuẩn đầu ra của Aegisub 3.5.1, VSFilter.)`);
-		}
-	}
-	// Chuẩn hóa PlayRes, LayoutRes sau vòng lặp.
-	// File khai 1 trục → suy trục kia theo 4:3, đặc biệt 1280↔1024. Không trục nào → 384x288.
-	if (!(parsedInfo.PlayResX > 0) && !(parsedInfo.PlayResY > 0)) {
-		parsedInfo.PlayResX = 640;
-		parsedInfo.PlayResY = 480;
-	} else if (!(parsedInfo.PlayResY > 0)) {
-		parsedInfo.PlayResY = (parsedInfo.PlayResX === 1280) ? 1024 : Math.floor(parsedInfo.PlayResX * 3 / 4);
-	} else if (!(parsedInfo.PlayResX > 0)) {
-		parsedInfo.PlayResX = (parsedInfo.PlayResY === 1024) ? 1280 : Math.floor(parsedInfo.PlayResY * 4 / 3);
-	}
-	// Không có video nên bù bằng PlayRes (VSFilter cũng lấy video size khi không có LayoutRes).
-	if (!(parsedInfo.LayoutResX > 0) || !(parsedInfo.LayoutResY > 0)) {
-		parsedInfo.LayoutResX = parsedInfo.PlayResX;
-		parsedInfo.LayoutResY = parsedInfo.PlayResY;
-	}
-	return parsedInfo;
-}
-
-/** [arena.ai] Thứ tự field của 1 dòng `Format:` chuẩn Aegisub 3.5.1 (nguyên văn hoa/thường như file ghi). */
-const CANON_STYLE_FIELDS = [
-	'Name', 'Fontname', 'Fontsize', 
-	'PrimaryColour', 'SecondaryColour', 'OutlineColour', 'BackColour', 
-	'Bold', 'Italic', 'Underline', 'StrikeOut', 
-	'ScaleX', 'ScaleY', 'Spacing', 'Angle', 'BorderStyle', 
-	'Outline', 'Shadow', 'Alignment', 'MarginL', 'MarginR', 'MarginV', 'Encoding'
-];
-const CANON_EVENT_FIELDS = [
-	'Layer', 'Start', 'End', 'Style', 'Name', 'MarginL', 'MarginR', 'MarginV', 'Effect', 'Text'
-];
-/** [arena.ai] Key camelCase tương ứng, tính 1 lần lúc nạp module (khỏi gọi toCamelCase trong vòng lặp dòng). */
-const STYLE_KEYS = CANON_STYLE_FIELDS.map(f => toCamelCase(f, f.includes('Font') ? [0, 4] : [0]));
-const EVENT_KEYS = CANON_EVENT_FIELDS.map(f => toCamelCase(f));
-/** [arena.ai] Chốt thứ tự field của 1 section từ dòng `Format:`.
- * Chỉ nhận đúng canon Aegisub 3.5.1: trim từng field, bỏ field rỗng, PHÂN BIỆT hoa/thường
- * (`start` ≠ `Start`). Mọi dòng `Format:` trong section đều phải khớp — lệch 1 dòng là bỏ cả cụm.
- * @param {string} formatLine Dòng Format.
- * @param {string[]} canonFields Thứ tự field chuẩn (CANON_*_FIELDS).
- * @param {string[]} canonKeys Key camelCase tương ứng (STYLE_KEYS / EVENT_KEYS).
- * @param {string} sectionName Tên section để ghi cảnh báo (vd '[Events]').
- * @returns {string[]|null} canonKeys nếu hợp lệ, null nếu section phải bỏ.
- */
-function resolveSectionFormatKeys(formatLine, canonFields, canonKeys, sectionName) {
-	if (!formatLine.startsWith('Format:')) {
-		utils.warn(`${parserLogPrefix} Dùng hàm xử lí dòng Format với các dòng khác???`);
-		return null;
-	}
-	// Trong dòng format ko field nào đc có dấu phẩy.
-	const fields = formatLine.slice('Format:'.length).split(',').map(f => f.trim());
-	// Nếu khác số lượng fields, hoặc có fields khác tên => khác chuẩn.
-	if (fields.length !== canonFields.length || fields.some((f, i) => f !== canonFields[i])) {
-		utils.warn(`${parserLogPrefix} ${sectionName}: dòng Format: khác chuẩn Aegisub 3.5.1 — bỏ toàn bộ section.`, line);
-		return null;
-	}
-	return canonKeys;
-}
-/** [Manual edit] Hàm mô đun cho parserV2: xử lí phần Styles
- * @param {string[]} styles Các dòng của section. Chú ý: array này có thể trống.
- * @returns {[
- * Object<string, parsedDataFormat.style>
- * Object<string, {
- * 	lineSub: parsedDataFormat.lineSubCss, 
- * 	segmentSub: parsedDataFormat.segmentSubCss
- * }>
- * ]} [parsedData.styles, parsedData.styleCss]
- */
-function parseStyles() {
-
-}
-// to-do: tiếp chỗ parseStyles
-
-
-
-
-
-	// if (!hasFormat) {
-	// 	utils.warn(`${parserLogPrefix} ${sectionName}: thiếu dòng Format: — bỏ toàn bộ section.`);
-	// 	return null;
-	// }
-
-
-
-/** [arena.ai] Đọc 1 section [V4+ Styles]: dòng `Format:` chốt thứ tự field, dòng `Style:` thành 1 style.
- * Style hợp lệ ghi vào parsedData.styles + styleCss ngay (đối xứng events/lineCss).
- * @param {string[]} lines Các dòng của section.
- * @param {parsedDataFormat.global} parsedData Object đang dựng.
- * @param {string[]} format Thứ tự field đang dùng (từ section Styles trước, nếu section này
- *   không có dòng Format:) — truyền vào để giữ đúng hành vi của parser() cũ.
- * @returns {string[]} Thứ tự field sau khi đọc section (mảng mới nếu section có Format:).
- */
-function readStyles(lines, parsedData) {
-	const keys = resolveSectionFormatKeys(lines, CANON_STYLE_FIELDS, STYLE_KEYS, '[V4+ Styles]');
-	if (!keys) return;
-	for (const line of lines) {
-		if (!line || line.startsWith(';') || line.startsWith('Format:')) continue;
-		if (!line.startsWith('Style:')) continue;
-		// Tách thô bằng ',', không hiểu "..." (C7 — giống hệt parser() cũ)
-		const styleValues = line.slice('Style:'.length).split(',').map(f => f.trim());
-		/** @type {parsedDataFormat.style} */
-		const style = {};
-		keys.forEach((key, styleIndex) => {
-			style[key] = styleValues[styleIndex] || '';
-		});
-		if (!validateAndNormalizeStyle(style)) {
-			utils.log(`${parserLogPrefix} Phát hiện style lỗi, bỏ qua.`, style);
-			continue;
-		}
-		parsedData.styles[style.name] = style; // last-wins, kể cả name=''
-		parsedData.styleCss[style.name] = styleToCss(style, parsedData.info);
-	}
-}
-
-
-
-
-
 /** [Manual edit] Hàm đọc text của file Aegisub (v2)
  * (theo hướng chia rawText theo section trước khi chia theo line)
  * (viết lại dựa trên parser gốc, altParser vibe code).
@@ -1205,10 +1230,10 @@ export function parserV2(rawText, doStripTags = false) {
 	 * @type {{info: string[], styles: string[], events: string[]}}
 	 */
 	const sections = splitRawToSection(rawText);
-	parsedData.info = parseInfo(sections.info);
-	[parsedData.styles, parsedData.styleCss] = parseStyles(sections.styles);
+	parsedData.info = parseInfos(sections.info);
+	[parsedData.styles, parsedData.styleCss] = parseStyles(sections.styles, parsedData.info);
 	// to-do: tiếp theo chỗ này là gì?
-	// to-do: tối ưu việc gọi toCamelCase
+
 
 	
 
@@ -1226,42 +1251,6 @@ export function parserV2(rawText, doStripTags = false) {
 
 
 
-
-/** Đọc 1 section [V4+ Styles]: dòng `Format:` chốt thứ tự field, dòng `Style:` thành 1 style.
- * Style hợp lệ ghi vào parsedData.styles + styleCss ngay (đối xứng events/lineCss).
- * @param {string[]} lines Các dòng của section.
- * @param {parsedDataFormat.global} parsedData Object đang dựng.
- * @param {string[]} format Thứ tự field đang dùng (từ section Styles trước, nếu section này
- *   không có dòng Format:) — truyền vào để giữ đúng hành vi của parser() cũ.
- * @returns {string[]} Thứ tự field sau khi đọc section (mảng mới nếu section có Format:).
- */
-function readStyles(lines, parsedData, format) {
-	let styleFormat = format;
-	for (const line of lines) {
-		if (!line || line.startsWith(';')) continue;
-		if (line.startsWith('Format:')) {
-			// Đổi camelCase NGAY tại đây: mỗi file chỉ có 1 dòng Format:, nên toCamelCase chỉ
-			// chạy ~24 lần cho cả file thay vì 24 lần × số dòng Style.
-			styleFormat = splitAssFields(line.slice('Format:'.length))
-				.map(f => toCamelCase(f.trim(), f.includes('Font') ? [0, 4] : [0]));
-			continue;
-		}
-		if (!line.startsWith('Style:')) continue;
-		const styleValues = splitAssFields(line.slice('Style:'.length)).map(f => f.trim());
-		/** @type {parsedDataFormat.style} */
-		const style = {};
-		styleFormat.forEach((styleKey, styleIndex) => {
-			style[styleKey] = styleValues[styleIndex] || '';   // ← không gọi toCamelCase nữa
-		});
-		if (!validateAndNormalizeStyle(style)) {
-			utils.log(`${parserLogPrefix} Phát hiện style lỗi, bỏ qua.`, style);
-			continue;
-		}
-		parsedData.styles[style.name] = style; // last-wins, kể cả name=''
-		parsedData.styleCss[style.name] = styleToCss(style, parsedData.info);
-	}
-	return styleFormat;
-}
 
 
 /** Ghép dòng bị ngắt vào dòng `Dialogue:` ngay trước nó trong 1 section [Events].
@@ -1363,9 +1352,9 @@ export function altParser(doStripTags = false, rawText) {
 
 	// Lượt 2: duyệt section theo đúng thứ tự trong file. [Events] chỉ được đọc khi đã thấy
 	// [V4+ Styles] phía trước — file ngược thứ tự thì bỏ section đó thay vì parse ra dữ liệu sai.
-	readStyles(styles, parsedData);
+	// readStyles(styles, parsedData);
 	readEvents(events, parsedData, doStripTags);
-	finishLayoutRes(parsedData, hasLayoutResX, hasLayoutResY); // giữ info nhất quán khi không có style
+	// finishLayoutRes(parsedData, hasLayoutResX, hasLayoutResY); // giữ info nhất quán khi không có style
 	utils.log(`${parserLogPrefix} Đã xử lí xong.`, parsedData);
 	return parsedData;
 }
