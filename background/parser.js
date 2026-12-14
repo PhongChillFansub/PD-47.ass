@@ -1,171 +1,9 @@
-// v0.1.0 13dec26
-// beta mode
+// v0.1.0 14dec26
+// @ts-check beta mode
 "use strict";
 // Chức năng: xử lí kế tiếp, giai đoạn từ có file sub thô (rawText) đến cấu trúc JS (parsedData) và CSS trung gian (globalCss, styleCss, lineCss).
 import * as utils from './utils.js';
 import { classify } from './tagProcess.js';
-/** [Manual edit] Định nghĩa/chú thích object FALLBACK_DEFAULT_STYLE (parsedDataFormat.style) 
- * @typedef {object} parsedDataFormat.style Kiểu style nguyên bản 
- * @property {string} name Tên style (style.name, line.styleref.name, syl.style.name)
- * @property {string} fontName Tên font (\fn)
- * @property {number} fontSize Font size (\fs, px, với PlayRes 640x480)
- * @property {string} primaryColour Màu 1, main (\1c), giữ nguyên định dạng Aegisub
- * @property {string} secondaryColour Màu 2, pre-kara (\2c), giữ nguyên định dạng Aegisub
- * @property {string} outlineColour Màu 3, outline (\3c), giữ nguyên định dạng Aegisub
- * @property {string} backColour Màu 4, shadow (\4c), giữ nguyên định dạng Aegisub
- * @property {boolean} bold In đậm (\b, boolean)
- * @property {boolean} italic In nghiêng (\i, boolean)
- * @property {boolean} underline Gạch dưới (\u, boolean)
- * @property {boolean} strikeOut Gạch ngang (\s, boolean)
- * @property {number} scaleX ScaleX (\fscx, %)
- * @property {number} scaleY ScaleY (\fscy, %)
- * @property {number} spacing Khoảng cách ký tự (\fsp, px)
- * @property {number} angle Góc xoay (\frz, degree)
- * @property {number} borderStyle Kiểu border (1: viền thường, 3: box)
- * @property {number} outline Độ dày viền (\bord, px. Có \xbord và \ybord)
- * @property {number} shadow Độ đổ bóng (\shad, px. Có \xshad và \yshad)
- * @property {number} alignment Căn lề (\an, 1-9 kiểu numpad)
- * @property {number} marginL Lề trái (px)
- * @property {number} marginR Lề phải (px)
- * @property {number} marginV Lề dọc (px)
- * @property {number} encoding Encoding (\fe, nên bị bỏ qua)
- */
-/** [Manual edit] Định nghĩa/chú thích object parsedData, sau xử lí 
- * @typedef {object} parsedDataFormat.global Tương ứng với các phần [Script Info], [V4+ Styles], [Events]. Bỏ qua phần [Aegisub Project Garbage].
- * @property {parsedDataFormat.info} info lưu dưới dạng obj do file sub có cấu trúc key: value
- * @property {Object<string, parsedDataFormat.style>} styles lưu các style của file sub 
- * (nếu style không chuẩn thì bỏ qua.
- * Key = style.name (last-wins nếu trùng tên); name rỗng dùng key '' (ASS cho phép style không tên).
- * chú ý: luôn có key "Default": seed bằng FALLBACK_DEFAULT_STYLE khi file không khai báo (xem
- * finalizeLayoutRes) — nên Object.keys(styles) KHÔNG phản ánh chính xác file có những style nào.
- * @property {Array<parsedDataFormat.event>} events lưu các events (dialogue) của file sub; mỗi phần tử chính là `orgline` được push ở nhánh `[Events]` trong `parser()`
- * @property {Object<string, {
- * 	lineSub: parsedDataFormat.lineSubCss, 
- * 	segmentSub: parsedDataFormat.segmentSubCss
- * }>} styleCss định dạng các style thành CSS; key trùng với styles (tra theo tên style, không theo chỉ số)
- * @property {parsedDataFormat.lineCss} lineCss lineCss mỗi phần tử cùng chỉ số với events.
- * chi tiết xem typedef parsedDataFormat.lineCss trong background/tagProcess.js.
- */
-/** [arena.ai] Định nghĩa/chú thích một phần tử event trong `parsedData.events` (chính là `orgline` sau khi đọc dòng `Dialogue:` ở `[Events]`).
- * @typedef {object} parsedDataFormat.event
- * @property {string} layer Lớp hiển thị thô từ cột `Layer` (vd `'0'`).
- * @property {string} start Thời điểm bắt đầu dạng chuỗi ASS (`h:mm:ss.cs`) từ cột `Start`.
- * @property {number} startTime Thời điểm bắt đầu tính bằng ms (qua `convertTimeStringToMs`).
- * @property {string} end Thời điểm kết thúc dạng chuỗi ASS (`h:mm:ss.cs`) từ cột `End`.
- * @property {number} endTime Thời điểm kết thúc tính bằng ms (qua `convertTimeStringToMs`).
- * @property {string} style Tên style của dòng từ cột `Style` (nếu không tồn tại trong `parsedData.styles` đã được quy về `'Default'`).
- * @property {string} name Tên nhân vật từ cột `Name` (tương ứng trường `Actor` trên giao diện Aegisub).
- * @property {string} marginL Lề trái ghi đè dạng chuỗi thô từ cột `MarginL` (vd `'0'`, `'0000'`).
- * @property {string} marginR Lề phải ghi đè dạng chuỗi thô từ cột `MarginR`.
- * @property {string} marginV Lề dọc ghi đè dạng chuỗi thô từ cột `MarginV`.
- * @property {string} effect Chuỗi cột `Effect` trong ASS.
- * @property {string} text Nội dung phụ đề gốc từ cột `Text` (giữ nguyên các tag `{...}`).
- * @property {string} raw Chuỗi dòng `Dialogue:...` gốc (đã ghép nối nếu dòng bị ngắt xuống hàng).
- */
-/** [Manual edit] Định nghĩa/chú thích object parsedData.info sau xử lí 
- * @typedef {object} parsedDataFormat.info
- * @property {string} Title Phần text để hiển thị trong tab Thông tin chung
- * @property {string} ScriptType chỉ hỗ trợ "v4.00+", nếu ko thì xử lí file sub sẽ không đảm bảo
- * @property {number} WrapStyle (0..3) Ở đây WrapStyle bị khóa bằng 2.
- * 
- * 0: Smart wrapping, top line is wider
- * 
- * 1: End-of-line word wrapping, only \N breaks
- * 
- * 2: No word wrapping, both \n and \N break
- * 
- * 3: Smart wrapping, bottom line is wider
- * @property {boolean} ScaledBorderAndShadow yes -> true, no -> false. Nếu true/yes thì outline/shadow sẽ scale theo PlayRes
- * @property {number} PlayResX Kích thước video cho xử lí vị trí phụ đề.
- * @property {number} PlayResY Kích thước video cho xử lí vị trí phụ đề.
- * @property {number} LayoutResX Kích thước video cho xử lí hiệu ứng liên quan đến scaleRes.
- * @property {number} LayoutResY Kích thước video cho xử lí hiệu ứng liên quan đến scaleRes.
- */
-/** [Manual edit] Định nghĩa/chú thích lineSubCss 
- * @typedef {typeof utils.globalCss & ReturnType<typeof utils.alignmentToCss>} parsedDataFormat.lineSubCss
- * Ghép thuộc tính từ utils.globalCss và utils.alignmentToCss (2.2). to-do: clip (2.1)?
- * 
- * Đo bằng cqw/cqh để giảm khối lượng tính.
- */
-/** [Manual edit] Định nghĩa/chú thích các thuộc tính trực tiếp trong segmentSubCss 
- * @typedef {object} parsedDataFormat.segmentSubCssIndependentProperties
- * (Từ "segment" ở đây là đơn vị CSS của renderer, KHÔNG liên quan tới tên cũ "segment → base"
- * 
- * của tokenizer — hai khái niệm khác nhau, không nhầm lẫn, không gộp.)
- * 
- * RUỘT CHỮ của một segment = một đoạn chữ bên trong lineSub, là đơn vị nhỏ nhất mà tag CỤC BỘ
- * 
- * tác động: 2.4 (layout cục bộ: \fs, \fsp, \fsc*, \b, \i, \fn, \r, \q, \-) và 2.3 (trang trí:
- * 
- * màu/alpha, \bord, \shad, \be, \blur, \fa*, \fr*, karaoke).
- *
- * styleParsedToCss dựng bộ GỐC của style; mỗi tag cục bộ chỉ tạo một segment mới ghi đè vài key
- * 
- * (bằng delta, xem lineCss[line index in sub file].base[index segment in line].delta).
- * 
- * Kèm bộ CSS variables giữ SỐ LIỆU THÔ để tag override và renderer đọc lại mà không phải parse ngược CSS.
- *
- * @property {string} display 'inline-block' — segment là transformable box và không auto-wrap.
- * @property {string} --base-style-name tên style gốc để \r rỗng reset.
- * @property {string} --style-name tên style hiệu dụng, để \r<name> đổi style.
- * @property {string} --font-name tên font thô từ style.fontName / \fn.
- * @property {string} font-family 'var(--font-name), sans-serif'.
- * @property {number} --font-size cỡ chữ thô theo PlayRes từ style.fontSize / \fs.
- * @property {number} --css-resize hệ số renderer quy đổi font VSFilter → CSS, ban đầu là 1.
- * @property {string} font-size cỡ chữ CSS theo cqh.
- * @property {string} line-height chiều cao dòng CSS theo cqh.
- * @property {string} --color1 màu chữ từ style.primaryColour / \1c.
- * @property {number} --alpha1 alpha chữ từ \1a.
- * @property {string} color 'var(--color1)'.
- * @property {string} --color2 màu chữ kara từ style.secondaryColour / \2c.
- * @property {number} --alpha2 alpha chữ kara từ \2a.
- * @property {string} --color3 màu viền từ style.outlineColour / \3c.
- * @property {number} --alpha3 alpha viền từ \3a.
- * @property {number} --border-style BorderStyle hiệu dụng.
- * @property {string} --color4 màu bóng chữ từ style.backColour / \4c.
- * @property {number} --alpha4 alpha bóng chữ từ \4a.
- * @property {string} background-color do outlineStyleToCss() route paint theo BorderStyle.
- * @property {string} -webkit-text-stroke-color do outlineStyleToCss() route paint theo BorderStyle.
- * @property {string} font-weight '400' | '700' | '<weight>' từ style.bold / \b.
- * @property {string} font-style 'italic' | 'normal' từ style.italic / \i.
- * @property {boolean} --underline trạng thái thô của \u.
- * @property {boolean} --strike-out trạng thái thô của \s.
- * @property {string} text-decoration 'underline' | 'line-through' | cả hai | 'none'.
- * @property {number} --spacing khoảng cách chữ thô theo PlayRes từ style.spacing / \fsp.
- * @property {string} letter-spacing khoảng cách chữ CSS theo cqw.
- * @property {number} --outline độ dày \bord thô.
- * @property {string} -webkit-text-stroke-width độ dày stroke CSS do outlineWidthToCss() tạo.
- * @property {string} padding độ nở box / geometry CSS do outlineWidthToCss() tạo.
- * @property {string} margin bù geometry CSS do outlineWidthToCss() tạo.
- * @property {number} --shadow-x offset shadow X thô.
- * @property {number} --shadow-y offset shadow Y thô.
- * @property {string} --blur blur CSS, style gốc là '0px'.
- * @property {string} filter drop-shadow(...) và/hoặc blur(...).
- * @property {string} --inline-fx tên hiệu ứng inline của \-; parser không diễn giải.
- * @property {number} --scale-x scale X thô (%) từ style.scaleX / \fscx.
- * @property {number} --scale-y scale Y thô (%) từ style.scaleY / \fscy.
- * @property {number} --angle-x góc X thô (deg) từ \frx.
- * @property {number} --angle-y góc Y thô (deg) từ \fry.
- * @property {number} --angle-z góc Z thô (deg) từ style.angle / \frz / \fr.
- * @property {string} [transform] chuỗi perspective → fry → frx → frz → scale do scaleAngleToCss() tạo;
- *   chỉ có khi khác identity. transform-origin được renderer tính sau layout cho từng segment.
- */
-/** [Copilot] Định nghĩa/chú thích segmentSubCss 
- * @typedef {{ [K in keyof parsedDataFormat.segmentSubCssIndependentProperties]:
- *   parsedDataFormat.segmentSubCssIndependentProperties[K] }
- *   & ReturnType<typeof utils.outlineStyleToCss>
- *   & ReturnType<typeof utils.outlineWidthToCss>
- *   & ReturnType<typeof utils.scaleAngleToCss>
- *   & {
- *     'font-weight': ReturnType<typeof utils.boldToWeight>,
- *     'text-decoration': ReturnType<typeof utils.decorationToCss>,
- *     filter: ReturnType<typeof utils.shadBlurToCss>
- *   }
- * } parsedDataFormat.segmentSubCss
- * Gồm các thuộc tính độc lập và cụm thuộc tính (do các hàm utils xử lí) cho segment 
- * 
- * (tương đương tag 2.4, 2.3)
- */
 /** [Manual edit] Mẫu style sau chuẩn hóa, với PlayRes 640x480
  * @readonly Chỉ đọc để so chuẩn với các style trong parsedData
  * @type {parsedDataFormat.style} */
@@ -198,12 +36,16 @@ const FALLBACK_DEFAULT_STYLE = {
 const DEFAULT_STYLE_NAME = FALLBACK_DEFAULT_STYLE.name;
 Object.freeze(FALLBACK_DEFAULT_STYLE); // Khóa chỉ đọc
 /** Danh sách các key chuẩn của style để so sánh */
+/** @type {string[]} */
 const REQUIRED_STYLE_KEYS = Object.keys(FALLBACK_DEFAULT_STYLE);
 /** LogPrefix của parser (utils.logger đã tự thêm "[PD-47.ass] " nên chỉ cần "parser:"). */
 const parserLogPrefix = "parser:";
 
 // Phần hàm bổ trợ cho processLineText(), và chính nó
-/** [arena.ai] Token là marker đứng riêng {\h} / {\N} / {\n} (renderer quyết định ngữ nghĩa) không? */
+/** [arena.ai] Token là marker đứng riêng {\h} / {\N} / {\n} (renderer quyết định ngữ nghĩa) không? 
+ * @param {*} tok
+*/
+/** @param {*} tok @returns {boolean} */
 function isStandaloneToken(tok) {
 	return tok === '{\\h}' || tok === '{\\N}' || tok === '{\\n}';
 }
@@ -261,10 +103,14 @@ function isStandaloneToken(tok) {
  *   - \{ \} giữ nguyên văn, unescape ở tầng cuối (renderer).
  */
 function tokenizeLineText(text) {
+	/** Đầu ra dự kiến
+	 * @type {Array<string>}
+	 */
 	const result = [];
 	const regex = /\\\{|\\\}|\{|\}|\\h|\\n|\\N/g;
 	let endIndex = 0;
 	let tagStartIndex = -1;
+	/** @type {RegExpExecArray|null} */
 	let match;
 
 	/** Đẩy 1 token vào result, áp quy tắc làm sạch / hợp nhất RIÊNG cho tag.
@@ -359,6 +205,7 @@ function tokenizeLineText(text) {
  * @returns {Array<string>} Các tag đơn, mỗi phần tử bắt đầu bằng '\', raw nguyên văn; content không chứa '\' → [].
  */
 function splitOverrideTags(content) {
+	/** @type {Array<string>} */
 	const tags = [];
 	/**
 	 * Đẩy 1 tag đã cắt vào tags. BỎ tag rác: tag chỉ có mỗi '\' (length 1 — không có ký tự lệnh
@@ -390,6 +237,7 @@ function splitOverrideTags(content) {
  * @returns {{tags:string[], text:string}[]} Danh sách mục base theo thứ tự trong dòng.
  */
 function baseFromTokens(tokens) {
+	/** @type {{tags:string[], text:string}[]} */
 	const base = [];
 	if (!Array.isArray(tokens)) return base;
 	/** Các tag đơn đang chờ text token kế tiếp. @type {string[]} */
@@ -479,7 +327,7 @@ const toCamelCase = (str, indices = [0]) => {
 const convertTimeStringToMs = t => {
     const p = String(t).replace('.', ':').split(':').slice(-4);
     const [h = 0, m = 0, s = 0, cs = 0] = Array(4 - p.length).fill(0).concat(p);
-    return h * 36e5 + m * 6e4 + s * 1e3 + String(cs).padEnd(2, '0').slice(0, 2) * 10 || 0;
+    return h * 36e5 + m * 6e4 + s * 1e3 + Number(String(cs).padEnd(2, '0').slice(0, 2)) * 10 || 0;
 };
 /** [Manual edit] Kiểm tra và chuẩn hóa một style từ ASS trước khi dùng trong renderer.
  * Nếu style thiếu thông tin bắt buộc hoặc giá trị không hợp lệ, hàm sẽ trả về false để loại bỏ style đó.
@@ -704,7 +552,7 @@ function splitRawToSection(rawText) {
 			continue;
 		}
 		// Chỉ ghi nội dung dòng vào các mục định trước, các mục khác bỏ qua.
-		if (group) out[group].push(rawLine);
+		if (group) out[group].push(rawLine.trimStart());
 	}
 	return out;
 }
@@ -834,9 +682,8 @@ function parseStyles(styleLines, readonlyInfo) {
 	const parsedStyleCss = {
 		[DEFAULT_STYLE_NAME]: styleToCss(FALLBACK_DEFAULT_STYLE, readonlyInfo),
 	};
-	for (const line of styleLines) {
+	for (const styleLine of styleLines) {
 		// trim trước khi xử lí
-		const styleLine = line.trimStart();
 		// Nếu là dòng format thì đặt keys.
 		if (styleLine.startsWith('Format:')) {
 			if (keys) continue;   // chỉ dòng Format: đầu tiên được đọc
@@ -884,6 +731,64 @@ function parseStyles(styleLines, readonlyInfo) {
 	}
 	return [parsedStyle, parsedStyleCss];
 }
+
+/** [Manual edit] Hàm mô đun cho parserV2: xử lí phần Events
+ * Chỉ nhận dòng `Dialogue:`; `Comment:`, dòng bị cắt dở và dòng rác khác bị bỏ qua.
+ * Không ghép dòng nối tiếp, Aegisub 3.5.1 đã sửa lỗi chặn user chèn dấu xuống dòng nguyên văn mà ko sửa thành "\n".
+ * @param {string[]} eventLines Các dòng của section. Chú ý: array này có thể trống.
+ * @param {boolean} doStripTags Chế độ của processLineText().
+ * @param {parsedDataFormat.global} parsedData (đọc styles/styleCss/info).
+ * @returns {[parsedDataFormat.event[], parsedDataFormat.lineCss]} [parsedData.events, parsedData.lineCss]
+ */
+function parseEvents(eventLines, doStripTags, parsedData) {
+	/** null = chưa gặp dòng `Format:` nào. */
+	let keys = null;
+	/** @type {parsedDataFormat.event[]} */
+	const parsedEvents = [];
+	/** @type {parsedDataFormat.lineCss[]} */
+	const parsedLineCss = [];
+	for (const line of eventLines) {
+		// Dòng đã được trimStart ở splitRawToSection; trimStart lại cho an toàn nếu gọi trực tiếp.
+		const eventLine = line.trimStart();
+		// Chỉ dòng Format: đầu tiên được đọc.
+		if (eventLine.startsWith('Format:')) {
+			if (keys) continue;
+			keys = resolveSectionFormatKeys(eventLine, CANON_EVENT_FIELDS, EVENT_KEYS, '[Events]');
+			if (!keys) return [parsedEvents, parsedLineCss];
+			continue;
+		}
+		// Comment:, dòng bị cắt dở, dòng rác: bỏ qua.
+		if (!eventLine.startsWith('Dialogue:')) continue;
+		if (!keys) {
+			utils.warn(`${parserLogPrefix} Lỗi không có format (dòng Format ko ở đầu section), bỏ qua toàn bộ section.`);
+			return [parsedEvents, parsedLineCss];
+		}
+		// Field cuối (Text) nuốt phần còn lại → text chứa ',' không bị cắt.
+		const eventValues = splitDialogueFields(eventLine.slice('Dialogue:'.length), keys.length);
+		for (let i = 0; i < eventValues.length - 1; i++) eventValues[i] = eventValues[i].trim();
+		/** @type {parsedDataFormat.event} */
+		const orgline = {};
+		keys.forEach((key, eventIndex) => {
+			const eventValue = eventValues[eventIndex] || '';
+			if (key === 'start' || key === 'end') orgline[key + 'Time'] = convertTimeStringToMs(eventValue);
+			orgline[key] = eventValue;
+		});
+		orgline.raw = eventLine;
+		// Style không có trong file → quy về "Default" đã seed sẵn.
+		if (!Object.hasOwn(parsedData.styles, orgline.style)) {
+			utils.warn(`${parserLogPrefix} Style "${orgline.style}" không có trong file, dùng "${DEFAULT_STYLE_NAME}".`, orgline);
+			orgline.style = DEFAULT_STYLE_NAME;
+		}
+		parsedEvents.push(orgline);
+		parsedLineCss.push(
+			classify(processLineText(doStripTags, orgline.text), styleForLine(orgline, parsedData))
+		);
+	}
+	return [parsedEvents, parsedLineCss];
+}
+
+
+
 
 // to-do: tiếp chỗ parseEvent
 

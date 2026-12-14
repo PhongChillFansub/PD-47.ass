@@ -1,4 +1,5 @@
-// v0.1.0 06dec26
+// v0.1.0 14dec26
+// v0.1.0 14dec26
 // alpha mode
 // Classify — biến base (đầu ra của processLineText, từng mục { tags, text }) thành lineCss[i] đầy đủ
 // xem cấu trúc lineCss[i]
@@ -26,90 +27,6 @@ import * as utils from './utils.js';
  * 2. Segment-level Non-transformable (2.4.2 cũ + 2.3.2 cũ)
  * 3. Line-level Collision (2.2 cũ)
  * 4. Line-level Clip (2.1 cũ)
- */
-/** [Manual edit] Định nghĩa/chú thích cấu trúc baseRaw 
- * (đầu ra hàm processLineText/đầu vào "base" của classify)
- * @typedef {object} parsedDataFormat.baseRaw
- * @property {parsedDataFormat.baseRawTag[]} tags Các tag đơn tách từ (các) tag token liền trước text, raw nguyên văn (vd: "\\fs30", "\\c&HFF&").
- * Tags này giữ nguyên để kiểm tra/debug sau này.
- * @property {string} text Nội dung text đi kèm (nguyên văn, CHƯA unescape \{ \} trở thành {} cho hiển thị,
- * cái này để renderer làm sau).
- */
-/** [Manual edit] Định nghĩa/chú thích cấu trúc các con trong array baseRaw.tags 
- * @typedef {string} parsedDataFormat.baseRawTag Các string tag dạng \<key><value>. VD: "\fs30" thì key = "fs", value = "30"
- * value ko nhất thiết phải là số. Key nếu ko phải tag tồn tại thì trở về "".
- */
-/** [Manual edit] Định nghĩa/chú thích cấu trúc lineCss[i]
- * @typedef {object} parsedDataFormat.lineCss đầu ra của classify
- * @property {Array<parsedDataFormat.baseItem>} base bê nguyên { tags, text } từ đầu vào baseRaw;
- * chỉ thêm { delta?, anim? } khi có tag ghi đè thay đổi nội dung. 
- * @property {parsedDataFormat.lineSubCss} lineSub Ghi các dữ liệu của lineSub. (sẽ ghi clip vào đây).
- * @property {parsedDataFormat.segmentSubCss} segmentSub Ghi các dữ liệu của segmentSub. (chỉ để renderer đọc).
- * @property {Array<parsedDataFormat.clipItem>} clip Dữ liệu của tag clip (xử lí xong sẽ đưa vào lineSub).
- */
-/** [Manual edit] Định nghĩa/chú thích baseItem trong lineCss[i].base = Array baseItem 
- * @typedef {object} parsedDataFormat.baseItem Đơn vị trong Array base: 1 cụm tag + 1 đoạn text.
- * @property {string[]} tags Các tag đơn tách từ (các) tag token liền trước text, 
- * raw nguyên văn (vd: "\\fs30", "\\c&HFF&").
- * @property {string} text Nội dung text đi kèm (nguyên văn, CHƯA unescape \{ \} — renderer làm sau).
- * (classify KHÔNG xóa tags khi xử lí, renderer/debug vẫn đọc lại được.)
- * @property {parsedDataFormat.tagOverrideControls} [delta] thuộc tính CSS mới do tag ghi đè.
- * @property {parsedDataFormat.baseItemAnim} [anim] thuộc tính CSS cho animation.
- */
-/** [Manual edit] Định nghĩa/chú thích baseItem.anim 
- * @typedef {object} parsedDataFormat.baseItemAnim
- * @property {(number|null)} t1 Thời điểm bắt đầu, ms tính từ đầu dòng (Aegisub dùng ms).
- * @property {(number|null)} t2 Thời điểm kết thúc, ms tính từ đầu dòng;
- * @property {(number|null)} easing Số accel thô 
- * (default 1 = linear; >1 nhanh dần, <1 chậm dần).
- * @property {parsedDataFormat.tagOverrideControls} target
- * (các tag khác xử lí trước khi đưa vào)
- */
-/** [Manual edit] Định nghĩa/chú thích lineSubCss trong lineCss[i] 
- * @typedef {typeof utils.globalCss & ReturnType<typeof utils.alignmentToCss>} parsedDataFormat.lineSubCss
- * Ghép thuộc tính từ utils.globalCss và utils.alignmentToCss
- * 
- * Đo bằng cqw/cqh để giảm khối lượng tính.
- */
-/** [Manual edit] Định nghĩa/chú thích parsedDataFormat.tagOverrideControls 
- * Là danh sách các biến CSS trong segmentSubCss và lineSubCss mà tagProcess có thể ghi đè.
- * Quy tắc dựa theo trong segmentSubCss và lineSubCss (đọc parser.js)
- * @typedef {{
- * left?: number, // \pos, \move điều khiển vị trí (đv cqw)
- * top?: number, // \pos, \move điều khiển vị trí (đv cqh)
- * '--align-x'?: number, // \an (utils.resolveAlignment)
- * '--align-y'?: number, // \an (utils.resolveAlignment)
- * '--origin-delta-x'?: number, // Renderer tính origin của từng segment từ origin line và left/top.
- * '--origin-delta-y'?: number, // Renderer không sửa --origin của line.
- * '--style-name'?: string, // \r điều khiển style
- * '--font-name'?: string, // \fn điều khiển fontName
- * '--font-size'?: number, // \fs điều khiển fontSize
- * '--color1'?: string, // \1c
- * '--alpha1'?: number, // \1a
- * '--color2'?: string, // \2c
- * '--alpha2'?: number, // \2a
- * '--color3'?: string, // \3c
- * '--alpha3'?: number, // \3a
- * '--color4'?: string, // \4c (utils.shadBlurToCss)
- * '--alpha4'?: number, // \4a (utils.shadBlurToCss)
- * '--bold'?: number, // \b điều khiển bold (utils.boldToWeight)
- * '--italic'?: number, // \i điều khiển italic
- * '--underline'?: boolean, // \u điều khiển underline (utils.decorationToCss)
- * '--strike-out'?: boolean, // \s điều khiển strikeOut (utils.decorationToCss)
- * '--spacing'?: number, // \fsp điều khiển letter-spacing
- * '--outline'?: number, // \bord điều khiển độ dày viền (utils.outlineWidthToCss)
- * '--shadow-x'?: number, // \shad điều khiển shadow-x (utils.shadBlurToCss)
- * '--shadow-y'?: number, // \shad điều khiển shadow-y (utils.shadBlurToCss)
- * '--blur'?: number, // \blur điều khiển blur (utils.shadBlurToCss)
- * '--inline-fx'?: string, // \- điều khiển inline-fx
- * '--scale-x'?: number, // \fscx điều khiển scaleX (utils.scaleAngleToCss)
- * '--scale-y'?: number, // \fscy điều khiển scaleY (utils.scaleAngleToCss)
- * '--angle-x'?: number, // \frx điều khiển angleX (utils.scaleAngleToCss)
- * '--angle-y'?: number, // \fry điều khiển angleY (utils.scaleAngleToCss)
- * '--angle-z'?: number, // \frz điều khiển angleZ (utils.scaleAngleToCss)
- * '--skew-x'?: number, // \fax điều khiển skewX (utils.scaleAngleToCss)
- * '--skew-y'?: number // \fay điều khiển skewY (utils.scaleAngleToCss)
- * }} parsedDataFormat.tagOverrideControls
  */
 /** Regex nhận diện tag karaoke: \k / \kf / \ko + duration (số, centisecond trong file).
  * KHÔNG match \K (không xử lí) và \kt (wontfix v1+). Nhóm 1 = type, nhóm 2 = duration raw (cs).
