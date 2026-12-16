@@ -154,7 +154,7 @@ export function hexObjectToAlpha(raw) {
 /** [Manual edit] Cụm xử lí màu từ Aegisub thành object {color, alpha} cho styleToCss trong parser
  * 
  * Chú ý: nếu channel lỗi thì sẽ trả về 0, và chèn --color0, --alpha0 vào object.
- * @param {string} channel Kênh màu/alpha
+ * @param {string|number} channel Kênh màu/alpha
  * @param {string} raw Đầu vào chuẩn Aegisub. Xem utils.parseAegisubToObject
  * @returns {{--colorN: string, --alphaN: number}} Đầu ra object {color, alpha} theo channel.
  * Xem utils.hexObjectToRgbFormat và utils.hexObjectToAlpha

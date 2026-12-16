@@ -336,29 +336,31 @@ const convertTimeStringToMs = t => {
  * @returns {boolean} true nếu style hợp lệ, false nếu style bị bỏ qua.
  */
 function validateAndNormalizeStyle(style) {
+	/** @type {Record<string, any>} */ const s = style;
+	/** @type {Record<string, any>} */ const fb = FALLBACK_DEFAULT_STYLE;
 	// name được phép rỗng, các key khác không được null/undefined/''/toàn space
 	if (REQUIRED_STYLE_KEYS.some(key => {
-		if (key === 'name') return style[key] == null; // chỉ loại khi null/undefined, cho phép ''
-		return style[key] == null || (typeof style[key] === 'string' && style[key].trim() === '');
+		if (key === 'name') return s[key] == null; // chỉ loại khi null/undefined, cho phép ''
+		return s[key] == null || (typeof s[key] === 'string' && s[key].trim() === '');
 	})) return false;
 
 	// Vòng xét các style có key có dữ liệu
 	for (const key of REQUIRED_STYLE_KEYS) {
 		// dùng defaultValue cho giá trị số
-		const defaultValue = FALLBACK_DEFAULT_STYLE[key]; 
+		const defaultValue = fb[key]; 
 		const defaultType = typeof defaultValue;
 		switch (defaultType) {
 			case 'boolean':
-				style[key] = style[key] !== '0'; // '0' → false, còn lại true
+				s[key] = s[key] !== '0'; // '0' → false, còn lại true
 				break;
 			case 'number': {
-				const value = Number.parseFloat(style[key]);
+				const value = Number.parseFloat(s[key]);
 				if (!Number.isFinite(value)) {
-					utils.warn(`${parserLogPrefix} Style ${style.name} có key ${key} số "${style[key]}" ko hợp lệ, fallback về ${defaultValue}.`);
-					style[key] = defaultValue; // số không parse được → dùng defaultValue
+					utils.warn(`${parserLogPrefix} Style ${style.name} có key ${key} số "${s[key]}" ko hợp lệ, fallback về ${defaultValue}.`);
+					s[key] = defaultValue; // số không parse được → dùng defaultValue
 					break;
 				}
-				style[key] = value;
+				s[key] = value;
 				break;
 			}
 			default:
@@ -376,13 +378,13 @@ function validateAndNormalizeStyle(style) {
  * 
  * tất cả dữ liệu khác phải xử lí trước trong tagProcess/parser.
  * @param {parsedDataFormat.style} style Style đã chuẩn hóa.
- * @param {parsedDataFormat.info} [info] Info đã (hoặc chưa) chuẩn hóa — chỉ đọc WrapStyle cho globalCss.
+ * @param {parsedDataFormat.info} info Info phải chuẩn hóa trước đó, dùng cho các hàm utils trong này.
  * @returns {{
  * 	lineSub: parsedDataFormat.lineSubCss, 
  * 	segmentSub: parsedDataFormat.segmentSubCss
  * }} lineSub (vỏ dòng), segmentSub (ruột chữ)
  */
-function styleToCss (style, info = {}) {
+function styleToCss (style, info) {
 	// Chú ý vấn đề trùng tên với biến dùng trong page.
 	/** @type {parsedDataFormat.lineSubCss} */
 	const lineSub = {
@@ -417,7 +419,6 @@ function styleToCss (style, info = {}) {
 		...utils.aegisubToCss(2,style.secondaryColour),
 		/** Biến ghi màu viền (\3c) */
 		...utils.aegisubToCss(3,style.outlineColour),
-		'--border-style': style.borderStyle,
 		/** Biến ghi màu bóng (\4c) */
 		...utils.aegisubToCss(4,style.backColour),
 		// Ở lần đầu, các hàm utils ở đây lấy dữ liệu từ style. 

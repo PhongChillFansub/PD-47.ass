@@ -148,9 +148,8 @@
  * @property {string} [transform] chuỗi perspective → fry → frx → frz → scale do scaleAngleToCss() tạo;
  *   chỉ có khi khác identity. transform-origin được renderer tính sau layout cho từng segment.
  */
-/** [Copilot] Định nghĩa/chú thích segmentSubCss 
- * @typedef {{ [K in keyof parsedDataFormat.segmentSubCssIndependentProperties]:
- *   parsedDataFormat.segmentSubCssIndependentProperties[K] }
+/** [arena.ai] Định nghĩa/chú thích segmentSubCss 
+ * @typedef {parsedDataFormat.segmentSubCssIndependentProperties
  *   & ReturnType<typeof import('./utils.js').outlineStyleToCss>
  *   & ReturnType<typeof import('./utils.js').outlineWidthToCss>
  *   & ReturnType<typeof import('./utils.js').scaleAngleToCss>
@@ -202,45 +201,59 @@
  * @property {parsedDataFormat.tagOverrideControls} target
  * (các tag khác xử lí trước khi đưa vào)
  */
-/** [Manual edit] Định nghĩa/chú thích parsedDataFormat.tagOverrideControls 
- * Là danh sách các biến CSS trong segmentSubCss và lineSubCss mà tagProcess có thể ghi đè.
- * Quy tắc dựa theo trong segmentSubCss và lineSubCss (đọc parser.js)
- * @typedef {{
- * left?: number, // \pos, \move điều khiển vị trí (đv cqw)
- * top?: number, // \pos, \move điều khiển vị trí (đv cqh)
- * '--align-x'?: number, // \an (utils.resolveAlignment)
- * '--align-y'?: number, // \an (utils.resolveAlignment)
- * '--origin-delta-x'?: number, // Renderer tính origin của từng segment từ origin line và left/top.
- * '--origin-delta-y'?: number, // Renderer không sửa --origin của line.
- * '--style-name'?: string, // \r điều khiển style
- * '--font-name'?: string, // \fn điều khiển fontName
- * '--font-size'?: number, // \fs điều khiển fontSize
- * '--color1'?: string, // \1c
- * '--alpha1'?: number, // \1a
- * '--color2'?: string, // \2c
- * '--alpha2'?: number, // \2a
- * '--color3'?: string, // \3c
- * '--alpha3'?: number, // \3a
- * '--color4'?: string, // \4c (utils.shadBlurToCss)
- * '--alpha4'?: number, // \4a (utils.shadBlurToCss)
- * '--bold'?: number, // \b điều khiển bold (utils.boldToWeight)
- * '--italic'?: number, // \i điều khiển italic
- * '--underline'?: boolean, // \u điều khiển underline (utils.decorationToCss)
- * '--strike-out'?: boolean, // \s điều khiển strikeOut (utils.decorationToCss)
- * '--spacing'?: number, // \fsp điều khiển letter-spacing
- * '--outline'?: number, // \bord điều khiển độ dày viền (utils.outlineWidthToCss)
- * '--shadow-x'?: number, // \shad điều khiển shadow-x (utils.shadBlurToCss)
- * '--shadow-y'?: number, // \shad điều khiển shadow-y (utils.shadBlurToCss)
- * '--blur'?: number, // \blur điều khiển blur (utils.shadBlurToCss)
- * '--inline-fx'?: string, // \- điều khiển inline-fx
- * '--scale-x'?: number, // \fscx điều khiển scaleX (utils.scaleAngleToCss)
- * '--scale-y'?: number, // \fscy điều khiển scaleY (utils.scaleAngleToCss)
- * '--angle-x'?: number, // \frx điều khiển angleX (utils.scaleAngleToCss)
- * '--angle-y'?: number, // \fry điều khiển angleY (utils.scaleAngleToCss)
- * '--angle-z'?: number, // \frz điều khiển angleZ (utils.scaleAngleToCss)
- * '--skew-x'?: number, // \fax điều khiển skewX (utils.scaleAngleToCss)
- * '--skew-y'?: number // \fay điều khiển skewY (utils.scaleAngleToCss)
- * }} parsedDataFormat.tagOverrideControls
+/** [Manual edit] Định nghĩa/chú thích các thuộc tính trực tiếp trong segmentSubCss
+ * @typedef {object} parsedDataFormat.segmentSubCssIndependentProperties
+ * (Từ "segment" ở đây là đơn vị CSS của renderer, KHÔNG liên quan tới tên cũ "segment → base"
+ * của tokenizer — hai khái niệm khác nhau, không nhầm lẫn, không gộp.)
+ * RUỘT CHỮ của một segment = một đoạn chữ bên trong lineSub, là đơn vị nhỏ nhất mà tag CỤC BỘ
+ * tác động: 2.4 (layout cục bộ) và 2.3 (trang trí).
+ * styleParsedToCss dựng bộ GỐC của style; mỗi tag cục bộ chỉ tạo một segment mới ghi đè vài key
+ * (bằng delta, xem lineCss[line index in sub file].base[index segment in line].delta).
+ * Kèm bộ CSS variables giữ SỐ LIỆU THÔ để tag override và renderer đọc lại mà không phải parse ngược CSS.
+ * @property {string} display 'inline-block' — segment là transformable box và không auto-wrap.
+ * @property {string} ['--base-style-name'] tên style gốc để \r rỗng reset.
+ * @property {string} ['--style-name'] tên style hiệu dụng, để \r<name> đổi style.
+ * @property {string} ['--font-name'] tên font thô từ style.fontName / \fn.
+ * @property {string} ['font-family'] 'var(--font-name), sans-serif'.
+ * @property {number} ['--font-size'] cỡ chữ thô theo PlayRes từ style.fontSize / \fs.
+ * @property {number} ['--css-resize'] hệ số renderer quy đổi font VSFilter → CSS, ban đầu là 1.
+ * @property {string} ['font-size'] cỡ chữ CSS theo cqh.
+ * @property {string} ['line-height'] chiều cao dòng CSS theo cqh.
+ * @property {string} ['--color1'] màu chữ từ style.primaryColour / \1c.
+ * @property {number} ['--alpha1'] alpha chữ từ \1a.
+ * @property {string} color 'var(--color1)'.
+ * @property {string} ['--color2'] màu chữ kara từ style.secondaryColour / \2c.
+ * @property {number} ['--alpha2'] alpha chữ kara từ \2a.
+ * @property {string} ['--color3'] màu viền từ style.outlineColour / \3c.
+ * @property {number} ['--alpha3'] alpha viền từ \3a.
+ * @property {number} ['--border-style'] BorderStyle hiệu dụng.
+ * @property {string} ['--color4'] màu bóng chữ từ style.backColour / \4c.
+ * @property {number} ['--alpha4'] alpha bóng chữ từ \4a.
+ * @property {string} ['background-color'] do outlineStyleToCss() route paint theo BorderStyle.
+ * @property {string} ['-webkit-text-stroke-color'] do outlineStyleToCss() route paint theo BorderStyle.
+ * @property {string} ['font-weight'] '400' | '700' | '<weight>' từ style.bold / \b.
+ * @property {string} ['font-style'] 'italic' | 'normal' từ style.italic / \i.
+ * @property {boolean} ['--underline'] trạng thái thô của \u.
+ * @property {boolean} ['--strike-out'] trạng thái thô của \s.
+ * @property {string} ['text-decoration'] 'underline' | 'line-through' | cả hai | 'none'.
+ * @property {number} ['--spacing'] khoảng cách chữ thô theo PlayRes từ style.spacing / \fsp.
+ * @property {string} ['letter-spacing'] khoảng cách chữ CSS theo cqw.
+ * @property {number} ['--outline'] độ dày \bord thô.
+ * @property {string} ['-webkit-text-stroke-width'] độ dày stroke CSS do outlineWidthToCss() tạo.
+ * @property {string} padding độ nở box / geometry CSS do outlineWidthToCss() tạo.
+ * @property {string} margin bù geometry CSS do outlineWidthToCss() tạo.
+ * @property {number} ['--shadow-x'] offset shadow X thô.
+ * @property {number} ['--shadow-y'] offset shadow Y thô.
+ * @property {string} ['--blur'] blur CSS, style gốc là '0px'.
+ * @property {string} filter drop-shadow(...) và/hoặc blur(...).
+ * @property {string} ['--inline-fx'] tên hiệu ứng inline của \-; parser không diễn giải.
+ * @property {number} ['--scale-x'] scale X thô (%) từ style.scaleX / \fscx.
+ * @property {number} ['--scale-y'] scale Y thô (%) từ style.scaleY / \fscy.
+ * @property {number} ['--angle-x'] góc X thô (deg) từ \frx.
+ * @property {number} ['--angle-y'] góc Y thô (deg) từ \fry.
+ * @property {number} ['--angle-z'] góc Z thô (deg) từ style.angle / \frz / \fr.
+ * @property {string} [transform] chuỗi perspective → fry → frx → frz → scale do scaleAngleToCss() tạo;
+ *   chỉ có khi khác identity. transform-origin được renderer tính sau layout cho từng segment.
  */
 /** [chưa viết] Định nghĩa/chú thích parsedDataFormat.clipItem 
  * @typedef {*} parsedDataFormat.clipItem
