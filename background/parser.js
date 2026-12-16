@@ -1,4 +1,4 @@
-// v0.1.0 14dec26
+// v0.1.0 17dec26
 // @ts-check beta mode
 "use strict";
 // Chức năng: xử lí kế tiếp, giai đoạn từ có file sub thô (rawText) đến cấu trúc JS (parsedData) và CSS trung gian (globalCss, styleCss, lineCss).
@@ -447,19 +447,11 @@ function styleToCss (style, info) {
 		'--shadow-y': style.shadow,
 		/** style ban đầu không có giá trị blur, chỉ có khi dùng \blur. */
 		'--blur': 0, 
-		/** Khi override, gọi --shadow-x, --shadow-y, --blur, --color4.
-		 * 
-		 * Nếu transform thì đưa nguyên cụm var() vào string (chấp nhận loại bỏ khả năng filter: none)
-		 */
-		filter: utils.shadBlurToCss(
-			style.shadow,
-			style.shadow,
-			info.PlayResX,
-			info.PlayResY,
-			info.LayoutResX,
-			info.LayoutResY,
-			info.ScaledBorderAndShadow,
-		),
+		'--shadow-res-x': info.ScaledBorderAndShadow ? info.PlayResX : info.LayoutResX,
+		'--shadow-res-y': info.ScaledBorderAndShadow ? info.PlayResY : info.LayoutResY,
+		'--blur-res-y': info.LayoutResY,
+		/** Filter: \xshad, \yshad và \blur */
+		filter: utils.shadBlurToCss(),
 		'--inline-fx': '',
 		'--scale-x': style.scaleX,
 		'--scale-y': style.scaleY,
@@ -481,7 +473,7 @@ function styleToCss (style, info) {
 		 * Tính lại sau resize/font load/split segment; \move + \org cần origin thay đổi theo line.
 		 */
 		/** Khi override, gọi -scale-x, -scale-y, '--angle-x', '--angle-y', '--angle-z' */
-		...utils.scaleAngleToCss(style.scaleX,style.scaleY,0,0,style.angle,info.LayoutResY),
+		...utils.scaleAngleToCss(style.scaleX,style.scaleY,0,0,style.angle,0,0,info.LayoutResY),
 	};
 	// wrap-style tắt.
 	/** Quy định phân vùng dữ liệu cho lineSub, segmentSub, data. (style[*] -> lineSub?/segmentSub?/data?.[*])
@@ -527,6 +519,7 @@ function splitRawToSection(rawText) {
 	/** Bộ giá trị dự kiến cho từng đầu mục trong file Aegisub.
 	 * 
 	 * Chỉ hỗ trợ V4+ Styles (update đến chuẩn đầu ra của Aegisub 3.5.1, VSFilter)
+	 * @type {{ [header: string]: 'info' | 'styles' | 'events' | undefined }}
 	 */
 	const SECTION_HEADER = {
 		'[Script Info]': 'info',
@@ -563,7 +556,7 @@ function splitRawToSection(rawText) {
 */
 function parseInfos(info) {
 	/** Đầu ra dự kiến. Ghi trước bằng bộ giá trị mặc định, phòng khi file ko khai báo
-	 * @type {parsedDataFormat.info}
+	 * @type {{ [key: string]: any }}
 	 */
 	const parsedInfo = {
 		// Khóa wrapStyle = 2 (theo tagProcess) nếu file ko có.
@@ -614,7 +607,7 @@ function parseInfos(info) {
 		parsedInfo.LayoutResX = parsedInfo.PlayResX;
 		parsedInfo.LayoutResY = parsedInfo.PlayResY;
 	}
-	return parsedInfo;
+	return /** @type {parsedDataFormat.info} */ (parsedInfo);
 }
 
 // Mô-đun parseStyles của parserV2
@@ -717,18 +710,21 @@ function parseStyles(styleLines, readonlyInfo) {
 			continue;
 		}
 		/** Đầu ra dự kiến thứ nhất (cùa từng style, trước khi push vào parsedStyle)
-		 * @type {parsedDataFormat.style}
+		 * @type {{ [key: string]: any }}
 		 */
 		const style = {};
 		keys.forEach((key, styleIndex) => {
 			style[key] = styleValues[styleIndex] || '';
 		});
-		if (!validateAndNormalizeStyle(style)) {
-			utils.log(`${parserLogPrefix} Phát hiện style lỗi, bỏ qua style này.`, style);
+		// Ép kiểu về parsedDataFormat.style tại chỗ push:
+		// object build dần + validateAndNormalizeStyle đã chuẩn hóa kiểu tại runtime.
+		const typedStyle = /** @type {parsedDataFormat.style} */ (style);
+		if (!validateAndNormalizeStyle(typedStyle)) {
+			utils.log(`${parserLogPrefix} Phát hiện style lỗi, bỏ qua style này.`, typedStyle);
 			continue;
 		}
-		parsedStyle[style.name] = style; // last-wins, kể cả name=''
-		parsedStyleCss[style.name] = styleToCss(style, readonlyInfo);
+		parsedStyle[typedStyle.name] = typedStyle; // last-wins, kể cả name=''
+		parsedStyleCss[typedStyle.name] = styleToCss(typedStyle, readonlyInfo);
 	}
 	return [parsedStyle, parsedStyleCss];
 }

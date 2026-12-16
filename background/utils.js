@@ -1,4 +1,4 @@
-// v0.1.0 19nov26
+// v0.1.0 17dec26
 // beta mode
 "use strict";
 const extensionName = "PD-47.ass";
@@ -156,14 +156,20 @@ export function hexObjectToAlpha(raw) {
  * Chú ý: nếu channel lỗi thì sẽ trả về 0, và chèn --color0, --alpha0 vào object.
  * @param {string|number} channel Kênh màu/alpha
  * @param {string} raw Đầu vào chuẩn Aegisub. Xem utils.parseAegisubToObject
- * @returns {{--colorN: string, --alphaN: number}} Đầu ra object {color, alpha} theo channel.
+ * @returns {{
+ *   '--color0'?: string, '--alpha0'?: number,
+ *   '--color1'?: string, '--alpha1'?: number,
+ *   '--color2'?: string, '--alpha2'?: number,
+ *   '--color3'?: string, '--alpha3'?: number,
+ *   '--color4'?: string, '--alpha4'?: number
+ * }} Đầu ra object {color, alpha} theo channel (chỉ 2 key tương ứng channel, còn lại optional).
  * Xem utils.hexObjectToRgbFormat và utils.hexObjectToAlpha
  */
 export function aegisubToCss(channel, raw) {
 	const value = parseAegisubToObject(raw);
 	const n = Number(channel) || 0;
 	return {
-		[`--color${n}`]: hexObjectToRgbFormat(value),
+		[`--color${n}`]: hexObjectToRgbFormat(value),   // key ĐỘNG: --color1, --color2, ...
 		[`--alpha${n}`]: hexObjectToAlpha(value.a),
 	};
 }
@@ -216,42 +222,26 @@ export function decorationToCss(underline, strikeOut) {
 		.filter(Boolean).join(' ') || 'none';
 }
 
-// to-do: sửa đoạn này theo --blur number mới (chọn luôn mở drop-shadow và blur hay dùng hasShadow/hasBlur?)
+// Chú ý: tạm thời để luôn bật drop-shadow và blur. Sau này khi viết xong thì sẽ tối ưu sau.
 /** [arena.ai] Xử lí shadow và blur trong filter CSS.
- * Chú ý: khi dùng cho các tag \*shad, \blur, \4c, \4a trong tagProcess, phải đọc lại --shadow-x/y/blur/4c/4a từ style nếu ko phải tag xử lí.
- * (vd: gọi hàm này để xử lí \blur thì phải đọc --shadow-x/y, --4c, --4a từ style, vì \blur ko thay đổi shadow hay các màu)
- * @param {number} shadowX Giá trị shadow X số thuần
- * @param {number} shadowY Giá trị shadow Y số thuần
- * @param {number} blur Giá trị blur số thuần
- * @returns {string} filter CSS: 'drop-shadow(...) blur(...)' hoặc 'none' nếu shadowX/Y = 0 và blur = 0
+ * Theo hướng gán cứng các biến đầu "--" của CSS
+ * Do đó chỉ cần điều khiển tag theo các biến đó.
+ * @returns {string} filter CSS: 'drop-shadow(...) blur(...)'
  */
-export function shadBlurToCss(shadowX, shadowY, blur, playResX, playResY, layoutResX, layoutResY, ScaledBorderAndShadow) {
-	const xValue = Number.isFinite(Number(shadowX)) ? Number(shadowX) : 0;
-	const yValue = Number.isFinite(Number(shadowY)) ? Number(shadowY) : 0;
-	const blurValue = Number.isFinite(Number(blur)) ? Number(blur) : 0;
-	const hasShadow = xValue !== 0 || yValue !== 0;
-	const hasBlur = blurValue > 0;
-	if (!hasShadow && !hasBlur) return 'none';
-	const shadowResX = ScaledBorderAndShadow ? playResX : layoutResX;
-	const shadowResY = ScaledBorderAndShadow ? playResY : layoutResY;
-	const toCqw = (value, resolution) => Number(resolution) > 0
-		? `calc(${value / resolution} * 100cqw)`
-		: `${value}px`;
-	const toCqh = (value, resolution) => Number(resolution) > 0
-		? `calc(${value / resolution} * 100cqh)`
-		: `${value}px`;
+export function shadBlurToCss() {
 	return [
-		hasShadow
-			// Màu shadow là kênh 4 (--color4 / --alpha4). Dùng var() thay vì truyền màu trực tiếp
-			// để \4c / \4a override được màu/alpha của shadow mà không phải dựng lại chuỗi filter.
-			? `drop-shadow(${toCqw(xValue, shadowResX)} ${toCqh(yValue, shadowResY)} rgb(var(--color4, 0 0 0) / var(--alpha4, 1)))`
-			: '',
-		hasBlur
-			? `blur(${toCqh(blurValue, layoutResY)})`
-			: '',
-	].filter(Boolean).join(' ');
-	// Chỉ dùng filter: drop-shadow(...) blur(...) để render shadow/blur,
-	// không dùng text-shadow vì text-shadow không render đúng với viền (borderStyle 1) của ASS.
+		'drop-shadow(' +
+			'calc(var(--shadow-x, 0) / var(--shadow-res-x) * 100cqw) ' +
+			'calc(var(--shadow-y, 0) / var(--shadow-res-y) * 100cqh) ' +
+			'rgb(var(--color4, 0 0 0) / ' +
+				'calc(var(--alpha4, 1) * sign(max(' +
+					'var(--shadow-x, 0), -1 * var(--shadow-x, 0), ' +
+					'var(--shadow-y, 0), -1 * var(--shadow-y, 0)' +
+				')))' +
+			')' +
+		')',
+		'blur(calc(var(--blur, 0) / var(--blur-res-y) * 100cqh))',
+	].join(' ');
 }
 /** [Manual edit] Chuẩn hóa ASS alignment và trả về vị trí tương đối của anchor.
  * - horizontal: 0 = left, 0.5 = center, 1 = right
