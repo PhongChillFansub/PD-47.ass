@@ -393,12 +393,18 @@ function classifyClip(base, styleRef) {
 /** [arena.ai] Classify — Segment-level Transformable → Segment-level Non-transformable
  * → Line-level Collision → Line-level Clip.
  * @param {Array<parsedDataFormat.baseRaw>} base Mảng base ban đầu (đầu ra của processLineText).
- * @param {parsedDataFormat.style} styleRef Style dòng (styleRef) do parser() truyền vào qua classify().
- * @returns {{base: Array<parsedDataFormat.baseItem>, collision: {t: boolean}, clip: {rawList: string[], effectiveType: ('clip'|'iclip'|null), effectiveRaw: (string|null)}}}
+ * @param {parsedDataFormat.styleCss} styleRef Style dòng (styleCss) do parser() truyền vào qua styleForLine().
+ * @returns {parsedDataFormat.lineCss}
  */
 export function classify(base, styleRef) {
 	base = classifyBase(base, styleRef);
-	const collision = classifyCollision(base, styleRef);
 	const clip = classifyClip(base, styleRef);
-	return { base, collision, clip };
+	return {
+		base,
+		lineSub: styleRef.lineSub,
+		segmentSub: styleRef.segmentSub,
+		// classifyClip trả object {rawList, effectiveType, effectiveRaw}; gói thành Array<clipItem>
+		// (clipItem hiện là * — to-do: định nghĩa rõ shape).
+		clip: [clip],
+	};
 }
