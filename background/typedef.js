@@ -58,7 +58,7 @@
  * @property {string} marginV Lề dọc ghi đè dạng chuỗi thô từ cột `MarginV`.
  * @property {string} effect Chuỗi cột `Effect` trong ASS.
  * @property {string} text Nội dung phụ đề gốc từ cột `Text` (giữ nguyên các tag `{...}`).
- * @property {string} raw Chuỗi dòng `Dialogue:...` gốc (đã ghép nối nếu dòng bị ngắt xuống hàng).
+ * @property {string} raw Chuỗi dòng `Dialogue:...` (chú ý: ko ghép nối với line dưới nếu bị cắt thủ công)
  */
 /** [Manual edit] Định nghĩa/chú thích object parsedData.info sau xử lí 
  * @typedef {object} parsedDataFormat.info
