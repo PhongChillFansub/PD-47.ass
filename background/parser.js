@@ -689,6 +689,8 @@ function parseStyles(styleLines, readonlyInfo) {
 			}
 			continue;
 		}
+		// Bỏ qua mọi dòng ko có dấu style.
+		if (!styleLine.startsWith('Style:')) continue;
 		// Kiểm tra ngay dòng đầu tiên ko phải Format: phải có keys để xử lí.
 		// Nếu ko thì bỏ qua toàn section, trả về trống
 		// Do đó yêu cầu dòng format phải đứng đầu trong section, ngay sau đầu mục [V4+ Styles]
@@ -696,8 +698,7 @@ function parseStyles(styleLines, readonlyInfo) {
 			utils.warn(`${parserLogPrefix} Lỗi không có format, bỏ qua toàn bộ section.`);
 			return [parsedStyle, parsedStyleCss];
 		}
-		// Bỏ qua mọi dòng ko có dấu style. Xử lí events sẽ ko dùng thế này do rủi ro gặp dòng bị cắt dở.
-		if (!styleLine.startsWith('Style:')) continue;
+		
 		
 		// Tách thô bằng ',', không tính dấu ngoặc kép. (chủ ý)
 		// Các style đã được Aegisub xử lí trước để ko chứa dấu phẩy, 
@@ -789,7 +790,7 @@ function parseEvents(eventLines, doStripTags, parsedData) {
 			continue;
 		}
 		for (let i = 0; i < eventValues.length - 1; i++) eventValues[i] = eventValues[i].trim();
-		/** @type {parsedDataFormat.event} */
+		/** @type {{ [key: string]: any }} */
 		const orgline = {};
 		keys.forEach((key, eventIndex) => {
 			const eventValue = eventValues[eventIndex] || '';
@@ -802,10 +803,10 @@ function parseEvents(eventLines, doStripTags, parsedData) {
 			utils.warn(`${parserLogPrefix} Style "${orgline.style}" không có trong file, dùng "${DEFAULT_STYLE_NAME}".`, orgline);
 			orgline.style = DEFAULT_STYLE_NAME;
 		}
-		parsedEvents.push(orgline);
+		const typedOrgline = /** @type {parsedDataFormat.event} */ (orgline);
+		parsedEvents.push(typedOrgline);
 		parsedLineCss.push(
-			classify(processLineText(doStripTags, orgline.text), styleForLine(orgline, parsedData))
-		);
+			classify(processLineText(doStripTags, typedOrgline.text), styleForLine(typedOrgline, parsedData)))
 	}
 	return [parsedEvents, parsedLineCss];
 }
@@ -820,306 +821,6 @@ function parseEvents(eventLines, doStripTags, parsedData) {
 // định dạng:	index,  h:mm:ss.cs, h:mm:ss.cs, string,   string, px,       px,       px,       string  string
 // !: Margin có thể là 0000 (undefined chuyển thành) hoặc 0 (defined). Xử lí cả 2 như giá trị 0
 // !: Name trong Aegisub chính là line.actor. Nếu trong line.actor có dấu "," thì sẽ bị lưu thành ";".
-
-// to-do: sửa parser theo hướng chia rawText theo section trước khi chia theo line
-/** [Manual edit] Hàm đọc text của file Aegisub.
- * @param {boolean} doStripTags Chế độ xử lí tag cho processLineText() (chốt 02sep26, bản 2 — boolean):
- *   truthy (true, 1, 'x'...) → STRIP: xóa hết tag trong text (như Aegisub strip tags, marker \N/\h/\n giữ nguyên văn);
- *   falsy (false, 0, undefined, null, NaN, ''...) → xử lí tất cả tag như bình thường (mặc định an toàn).
- * @param {string} rawText Nội dung file ASS đầu vào dưới dạng text.
- * @returns {parsedDataFormat.global} Object chứa dữ liệu parser đã chuẩn hóa và CSS tương ứng.
- */
-export function parser(doStripTags = false, rawText) {
-
-	/** Dữ liệu tệp phụ đề.
-	 * 
-	 * Info lưu dưới dạng obj do file sub có cấu trúc key: value
-	 * 
-	 * Styles lưu dưới dạng object key = tên style (tra theo tên; file khai báo trùng tên thì
-	 * bản sau thắng). Events lưu dưới dạng array do có thứ tự thời gian, và trong Lua Automation
-	 * của Aegisub cũng xử lí tương tự.
-	 * @type {parsedDataFormat.global} */
-	const parsedData = { info: {}, styles: {}, events: [], styleCss: {}, lineCss: [] };
-
-	// Nếu ko có rawText, trả về Data trống và gửi log lỗi text trống.
-	if (!rawText) {
-		utils.warn(`${parserLogPrefix} Đã có ai làm gì đâu? Đã làm gì đâu? (cố tình nạp rawText trống?)`);
-		return parsedData; 
-	};
-
-	// Chú ý: parser ko biết trước việc text có các phần chia section hay ko. Sẽ gặp lỗi nếu ko có chia section.
-	// Yêu cầu fetcher lọc bớt các file rác (không có [Script Info] hoặc [Events]) trước khi nạp vào parser.
-
-	/** Mảng các dòng text của file ASS sau khi tách theo dòng mới.
-	 * 
-	 * Đặt tên là subtitles để tương ứng với array subtitles trong Lua Automation của Aegisub.
-	 * @type {string[]}
-	 */
-	const subtitles = rawText.split(/\r?\n/);
-
-	// fallback nếu file sub ko có info
-	parsedData.info.WrapStyle = 0;					// mặc định: smart wrapping, top line is wider
-	// Chú ý: wrapStyle đang được khóa trong globalCss, bằng 2
-	parsedData.info.PlayResX = 640;					// fallback PlayResX
-	parsedData.info.PlayResY = 480;					// fallback PlayResY
-	parsedData.info.ScaledBorderAndShadow = false; // mặc định: outline/shadow không scale theo video
-	/** Phần hiện tại đang được xử lý trong file ASS, ví dụ [Script Info], [V4+ Styles] hoặc [Events].
-	 * @type {string}
-	 */
-	let currentSection = '';
-
-	/** Chỉ dùng LayoutRes của file khi CẢ HAI trục được khai báo hợp lệ. */
-	let hasExplicitLayoutResX = false;
-	let hasExplicitLayoutResY = false;
-	/** Đã gặp heading [V4+ Styles] chưa. Dùng để phát hiện file có [Events] đứng trước. */
-	let stylesSectionSeen = false;
-	/** Đang ở trong một section [Events] đứng TRƯỚC [V4+ Styles] → bỏ toàn bộ nội dung section đó. */
-	let skipEventsSection = false;
-	/** Đã cảnh báo section [Events] thiếu dòng Format: chưa (tránh spam mỗi dòng Dialogue). */
-	let missingEventFormatWarned = false;
-	/** Tham chiếu dòng Dialogue mới nhất (biến cục bộ, không gắn lên parsedData) để ghép dòng bị ngắt (#a2).
-	 * @type {parsedDataFormat.event|null}
-	 */
-	let lastRawDialogue = null;
-
-	/** Danh sách tên trường của section styles theo đúng thứ tự trong dòng Format.
-	 * @type {string[]}
-	 */
-	let styleFormat = [];
-	/** Danh sách tên trường của section events theo đúng thứ tự trong dòng Format.
-	 * @type {string[]}
-	 */
-	let eventFormat = [];
-	// Array vì các key và value theo trật tự trong mỗi dòng, và dòng Format (của cả 2 phần) có trật tự cố định
-
-	/** Dòng text sau khi tách ban đầu, đầu vào xử lí thô.
-	 * @type {string}
-	 */
-	let line;
-
-	/** [arena.ai] Chốt LayoutRes sau khi đã đọc hết [Script Info], trước khi styleToCss() dùng nó. */
-	const finalizeLayoutRes = () => {
-		if (!hasExplicitLayoutResX || !hasExplicitLayoutResY) {
-			parsedData.info.LayoutResX = parsedData.info.PlayResX;
-			parsedData.info.LayoutResY = parsedData.info.PlayResY;
-		}
-		// Seed sẵn style "Default" bằng FALLBACK trước khi đọc [V4+ Styles] (và cả khi file
-		// không có section đó). File có Default thì dòng `Style: Default,...` ghi đè tự nhiên
-		// theo last-wins; file không có thì đã sẵn Default để mọi dòng có chỗ dựa.
-		// `??=` giữ nguyên bản của file khi finalizeLayoutRes() chạy lần hai ở cuối parser().
-		parsedData.styles[DEFAULT_STYLE_NAME] ??= { ...FALLBACK_DEFAULT_STYLE };
-		parsedData.styleCss[DEFAULT_STYLE_NAME] ??=
-			styleToCss(parsedData.styles[DEFAULT_STYLE_NAME], parsedData.info);
-	};
-	for (line of subtitles) { // Xét các dòng dữ liệu trong file. line = subtitles[i] (hoặc subs[i]. Subscribe?)
-		line = line.trimStart(); // Xóa khoảng trắng ở đầu dòng dữ liệu (ko cần thiết?)
-		if (!line || line.startsWith(';')) { continue }; 
-		// Nếu line trống (""), hoặc bắt đầu bằng ";" thì bỏ qua. ";" là phần credit của app (trong phần Script Info).
-		if (line.startsWith('[') && line.endsWith(']')) {
-			const nextSection = line.trim();
-			// Style được biên dịch ngay trong loop, nên phải resolve fallback trước Style đầu tiên.
-			if (nextSection === '[V4+ Styles]') {
-				finalizeLayoutRes();
-				stylesSectionSeen = true;
-			}
-			// File sai chuẩn Aegisub: [Events] đứng trước [V4+ Styles]. Lúc này chưa có style nào
-			// để tra và LayoutRes cũng chưa chốt (finalizeLayoutRes chưa chạy), nên mọi dòng đều
-			// thiếu styleRef đúng → bỏ cả section thay vì parse ra dữ liệu sai.
-			// Section [Events] nằm SAU [V4+ Styles] thì không đụng gì (stylesSectionSeen đã true).
-			skipEventsSection = nextSection === '[Events]' && !stylesSectionSeen;
-			if (skipEventsSection) {
-				utils.warn(`${parserLogPrefix} [Events] đứng trước [V4+ Styles] — bỏ qua section Events này (file không theo chuẩn Aegisub).`);
-			}
-			if (nextSection === '[Events]') missingEventFormatWarned = false;
-			lastRawDialogue = null;
-			currentSection = nextSection;
-			continue;
-		} // Lưu phân đoạn
-		/** Cho biết dòng hiện tại là phần nối tiếp của dialogue bị ngắt dòng hay ko (chỉ hỗ trợ phần Event. #a2).
-		 * @type {boolean}
-		 */
-		let isContinuation = currentSection === '[Events]' && 
-		                     !line.startsWith('Dialogue:') && 
-		                     !line.startsWith('Comment:') && 
-		                     !line.startsWith('Format:');
-		if (isContinuation) {
-			if (lastRawDialogue) {
-				parsedData.events.pop(); // Loại bỏ dòng Dialogue bị lỗi, thiếu trường trước đó
-				parsedData.lineCss.pop(); // lineCss cùng chỉ số với events → pop theo (1 entry / 1 Dialogue)
-				line = lastRawDialogue.raw + '\n' + line; // Ghép dòng lỗi đó với dòng hiện tại
-				isContinuation = false; // Đánh dấu đã khôi phục xong để tiếp tục parse phía dưới
-			} else continue; 
-			// Bỏ qua line trong subtitles này, nếu là dòng rác hoặc dòng comment bị lỗi xuống dòng 
-			// (ko có lastRawDialogue mà lại có isContinuation)
-		}
-		if (!isContinuation) lastRawDialogue = null; // Reset trạng thái nếu đây là dòng chuẩn mới
-		if (currentSection === '[Script Info]') {
-			// Trong đoạn Script Info, lưu các thông số:
-			// 		Title: để hiển thị.
-			// 		ScriptType: để soát chuẩn
-			// 		WrapStyle: để xử lí phụ đề.
-			// 		PlayResX: để xử lí phụ đề.
-			// 		PlayResY: để xử lí phụ đề.
-			// 		LayoutResX: để xử lí phụ đề. (v3.5.0+)
-			// 		LayoutResY: để xử lí phụ đề. (v3.5.0+)
-			//		*Chú thích: LayoutRes liên quan xử lí hiệu ứng liên quan đến scaleRes, 
-			// 					PlayRes liên quan xử lí vị trí phụ đề.
-			// 		ScaledBorderAndShadow: để xử lí phụ đề, liên quan đến LayoutRes và PlayRes.
-			// Tuy nhiên, ở đây lưu tất cả dữ liệu.
-			const [, key, value] = line.match(/^([^:]+):(.*)$/) || []; 
-			// gán bằng Regex: tách thành phần trước và sau dấu ":" thứ nhất
-			if (key) {
-				const k = key.trim(), v = value.trim();
-				// chuẩn hóa NGAY KHI LƯU 4 key quan trọng (thay vì để sau loop)
-				// để styleCss.push ở phần [V4+ Styles] chạy đúng ngay từ đầu, không cần re-map cuối file.
-				// Chú ý: ở đây layoutResX/Y nếu trống thì sẽ trả về NaN, nhưng khi chạy đoạn [V4+ Styles] ở dưới 
-				// (xem đoạn trên) thì sẽ chạy finalizeLayoutRes để bù lại, vẫn hợp lí
-				parsedData.info[k] =
-					k === 'WrapStyle' ? utils.parseClampedNum(true, v, 0, 0, 3) :
-					k === 'PlayResX' ? utils.parseClampedNum(true, v, 640, 1) :
-					k === 'PlayResY' ? utils.parseClampedNum(true, v, 480, 1) :
-					k === 'LayoutResX' || k === 'LayoutResY' ? utils.parseClampedNum(true, v, NaN, 1) :
-					k === 'ScaledBorderAndShadow' ? v === 'yes' :
-					v; // key khác: giữ nguyên bản như cũ
-				if (k === 'LayoutResX') hasExplicitLayoutResX = Number.isFinite(parsedData.info.LayoutResX);
-				if (k === 'LayoutResY') hasExplicitLayoutResY = Number.isFinite(parsedData.info.LayoutResY);
-				if (k === 'ScriptType' && v !== 'v4.00+') { // Ko đảm bảo nếu ScriptType trong file ko phải v4.00+
-					utils.warn(`${parserLogPrefix} Tin... File chuẩn chưa em? (Extension ko hỗ trợ tốt với ScriptType=${v})`);
-				}
-			}
-		} else if (currentSection === '[V4+ Styles]') {
-			// Trong đoạn V4+ Styles, dòng format lưu các key, dòng Style lưu value
-			if (line.startsWith('Format:')) {
-				// Dòng format, ngăn cách tên các key (ở đây coi là value của array) bởi dấu ","
-				styleFormat = line.replace('Format:', '').split(',').map(s => s.trim());
-				// Lấy text dòng này, xóa "Format:", tách thành 1 array các value ngăn bởi ",", đổi các value thành value.trim().
-				// dòng Format có dạng:
-				// Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, ...
-				// Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, ...
-				// Alignment, MarginL, MarginR, MarginV, Encoding
-				// Chú ý: Name của Style đã được Aegisub can thiệp, sẽ ko có dấu "," trong Name. Fontname ko bao giờ có ","
-			} else if (line.startsWith('Style:')) {
-				// Dòng style lưu các dữ liệu
-				/** Tương tự dòng Format, ở đây (dòng các styles) lưu thành mảng các giá trị. */
-				const styleValues = line.replace('Style:', '').split(',').map(s => s.trim());
-				// Thực tế thì Aegisub lưu liền nhau chứ ko có dấu cách sau phẩy như Format.
-				// Nên là dùng map(s => s.trim()) không cần thiết (lắm?).
-                const style = {};
-				// Mỗi 1 style là 1 obj. (đặt tên để tương đồng với style trong Lua Automation của Aegisub) 
-                styleFormat.forEach((styleField, styleIndex) => {
-					// Xét với mỗi index (styleIndex)- value (styleField) trong array styleFormat
-                    let styleValue = styleValues[styleIndex] || '';
-					// Đặt biến tạm thời styleValue lấy bằng styleValues[styleIndex] (hoặc trống nếu i vượt quá. Có thể vượt quá à?) 
-                    style[toCamelCase(styleField,styleField.includes("Font") ? [0, 4] : [0])] = styleValue;
-					// Lưu dữ liệu vào style[toLowerCaseFirst(styleField)]. Ở đây key (styleField) được xử lí (theo camelCase)
-					// Căn bản là đổi kí tự đầu (trong Format, nó luôn là upper) thành lower/upper
-					// Riêng Fontname và Fontsize (chứa "Font") thì đổi kí tự đầu ("F") và thứ 4 ("n", "s")
-					// VD: Ở đây gọi style.primaryColour thì ở Aegisub là style.color1 (trong môi trường line là line.styleref.color1)
-                });
-				// Chú ý: Name của Style có thể bỏ trống ('') và vẫn hợp lệ
-				// chuẩn hóa + tạo styleCss ngay khi ghi (đối xứng với events/lineCss)
-				// - validateAndNormalizeStyle: fix bug forEach, cho phép name rỗng
-				// - trùng tên: last wins (Aegisub ghi đè) → đơn giản là ghi đè key cũ.
-				//   Đúng thứ tự libass (lookup_style_strict quét ngược, gặp bản cuối trước).
-				if (!validateAndNormalizeStyle(style)) {
-					// style không hợp lệ → bỏ qua, không ghi
-					utils.log(`${parserLogPrefix} Phát hiện style lỗi, bỏ qua.`,style);
-					continue;
-				}
-				// last-wins cho mọi style, kể cả name=""
-				parsedData.styles[style.name] = style;
-				parsedData.styleCss[style.name] = styleToCss(style, parsedData.info);
-			}
-		} else if (currentSection === '[Events]') {
-			// Section Events đứng trước [V4+ Styles] → bỏ toàn bộ (Format, Dialogue, Comment,
-			// cả dòng nối tiếp). Không set lastRawDialogue, nhờ vậy dòng rác ngay sau cũng không
-			// pop mất một dòng hợp lệ nào.
-			if (skipEventsSection) continue;
-			// Trong đoạn Events, cấu trúc cũng tương tự đoạn Styles.
-			if (line.startsWith('Format:')) { // Dòng format.
-				eventFormat = line.replace('Format:', '').split(',').map(s => s.trim()).filter(Boolean);
-				missingEventFormatWarned = false;
-				// Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-				// Chú ý: Name = Actor (trong giao diện Aegisub), Name đã đc Aegisub can thiệp, cấm dấu ","
-				// Tuy nhiên, Text sẽ có dấu "," tự do.
-      		} else if (line.startsWith('Dialogue:')) { // Dòng Dialogue. (Sẽ không xét các dòng Comment)
-				if (eventFormat.length === 0) {
-					if (!missingEventFormatWarned) {
-						utils.warn(`${parserLogPrefix} [Events] thiếu dòng Format: — bỏ qua các dòng Dialogue chưa có Format.`);
-						missingEventFormatWarned = true;
-					}
-					continue;
-				}
-				/** Chuỗi nội dung của dialogue sau khi bỏ qua tiền tố "Dialogue: ".
-				 * @type {string}
-				 */
-				const lineData = line.substring('Dialogue:'.length);
-				// Bỏ qua chỗ 'Dialogue: ' đầu line.
-				/** Array lưu các giá trị của line (tương tự styleValues ở phần Values). 
-				 * 
-				 * Nhưng thay vì chạy thẳng .split().map() như styleValues, eventValues tách "từ từ" để giữ nguyên phần Text.
-				 * @type {string[]}
-				 */
-				const eventValues = [];
-				/** Lưu vị trí dấu phẩy liền trước để bỏ qua nó */
-				let lastCommaPos = 0;
-				// i < .length -1, hay chạy từ 0 đến .len -2, tức là chạy tất cả format của Events trừ Text.
-				for (let i = 0; i < eventFormat.length - 1; i++) {
-					/** Lưu vị trí dấu phẩy mới nhất để tách lấy dữ liệu */
-					const latestCommaPos = lineData.indexOf(',', lastCommaPos);
-					// Nếu ko có dấu phẩy nào nữa thì thoát (do thiếu dấu phẩy? Ko do Aegisub đã chuẩn hóa)
-					if (latestCommaPos === -1) break;
-					eventValues.push(lineData.substring(lastCommaPos,latestCommaPos).trim());
-					// Thực tế thì Aegisub lưu liền nhau chứ ko có dấu cách sau phẩy như Format.
-					// Nên là dùng .trim() không cần thiết (lắm?).
-					lastCommaPos = latestCommaPos + 1;
-				}
-				eventValues.push(lineData.substring(lastCommaPos)); // Phần text.
-				/** Object chứa dữ liệu dialogue hiện tại sau khi chuyển đổi key — chính là một phần tử
-				 * `parsedDataFormat.event` sẽ được đưa vào `parsedData.events`.
-				 * 
-				 * Đặt tên `orgline` để tương đồng với Lua Automation trong Aegisub.
-				 * @type {parsedDataFormat.event}
-				 */
-				const orgline = {};
-				eventFormat.forEach((eventField, eventIndex) => {
-					// Tương tự phần styles, xét với mỗi index (eventIndex) - value (eventField) trong array eventFormat
-					/** Đặt biến tạm thời styleValue lấy bằng styleValues[eventIndex] (hoặc trống nếu eventIndex vượt quá. Có thể vượt quá à?) */
-					let eventValue = eventValues[eventIndex] || '';
-					if (eventField === 'Start' || eventField === 'End') {
-						// Nếu là thời gian (định dạng h:mm:ss.cs thì convert)
-						orgline[eventField.toLowerCase() + 'Time'] = convertTimeStringToMs(eventValue)
-						// Và lưu dưới dạng orgline.startTime/endTime (ở Aegisub là orgline.start_time)
-					}
-					orgline[toCamelCase(eventField)] = eventValue;
-				});
-				orgline.raw = line; // Lưu lại chuỗi gốc đề phòng dòng tiếp theo bị ngắt
-				// Style không có trong file (gõ sai tên, file thiếu [V4+ Styles]) → quy thẳng về
-				// "Default" đã được seed sẵn trong finalizeLayoutRes(). Ghi vào orgline để dữ liệu
-				// gửi renderer tự nó đúng, không phải tra lại lúc render.
-				if (!Object.hasOwn(parsedData.styles, orgline.style)) {
-					utils.warn(`${parserLogPrefix} Style "${orgline.style}" không có trong file, dùng "${DEFAULT_STYLE_NAME}".`, orgline);
-					orgline.style = DEFAULT_STYLE_NAME;
-				}
-				lastRawDialogue = orgline; // Lưu tham chiếu dòng dialogue mới nhất
-				// Đẩy orgline vào mảng parsedData.events (mỗi orgline chính là 1 parsedDataFormat.event).
-				parsedData.events.push(orgline);
-				// base (mục base tag-text) của dòng ghi vào lineCss (cùng chỉ số với events);
-				// processLineText() và classify() KHÔNG thay đổi thêm orgline.
-				// qua classify() → lineCss[i] = { base, collision, clip } — cần styleRef của dòng
-				// (lookup theo orgline.style) để \r biết reset về style nào.
-				parsedData.lineCss.push(
-					classify(processLineText(doStripTags, orgline.text), styleForLine(orgline, parsedData))
-				)
-    		}
-		}
-	}
-	// Giữ info nhất quán cả khi file không có [V4+ Styles].
-	finalizeLayoutRes();
-	utils.log(`${parserLogPrefix} Đã xử lí xong.`, parsedData);	
-	return parsedData;
-}
-
 /** [Manual edit] Hàm đọc text của file Aegisub (v2)
  * (theo hướng chia rawText theo section trước khi chia theo line)
  * (viết lại dựa trên parser gốc, altParser vibe code).
@@ -1140,7 +841,7 @@ export function parserV2(rawText, doStripTags = false) {
 	 * bản sau thắng). Events lưu dưới dạng array do có thứ tự thời gian, và trong Lua Automation
 	 * của Aegisub cũng xử lí tương tự.
 	 * @type {parsedDataFormat.global} */
-	const parsedData = { info: {}, styles: {}, events: [], styleCss: {}, lineCss: [] };
+	const parsedData = { info: /** @type {any} */ ({}), styles: {}, events: [], styleCss: {}, lineCss: [] };
 	if (!rawText) {
 		utils.warn(`${parserLogPrefix} Đã có ai làm gì đâu? Đã làm gì đâu? (cố ý nạp rawText trống?)`);
 		return parsedData;
@@ -1157,4 +858,300 @@ export function parserV2(rawText, doStripTags = false) {
 	return parsedData;
 }
 
-// to-do: check lại parseEvents, parserV2, rồi sửa các lỗi ts-check
+/** [Manual edit] Hàm đọc text của file Aegisub. (cũ)
+ * @param {boolean} doStripTags Chế độ xử lí tag cho processLineText() (chốt 02sep26, bản 2 — boolean):
+ *   truthy (true, 1, 'x'...) → STRIP: xóa hết tag trong text (như Aegisub strip tags, marker \N/\h/\n giữ nguyên văn);
+ *   falsy (false, 0, undefined, null, NaN, ''...) → xử lí tất cả tag như bình thường (mặc định an toàn).
+ * @param {string} rawText Nội dung file ASS đầu vào dưới dạng text.
+ * @returns {parsedDataFormat.global} Object chứa dữ liệu parser đã chuẩn hóa và CSS tương ứng.
+ */
+// export function parser(doStripTags = false, rawText) {
+
+// 	/** Dữ liệu tệp phụ đề.
+// 	 * 
+// 	 * Info lưu dưới dạng obj do file sub có cấu trúc key: value
+// 	 * 
+// 	 * Styles lưu dưới dạng object key = tên style (tra theo tên; file khai báo trùng tên thì
+// 	 * bản sau thắng). Events lưu dưới dạng array do có thứ tự thời gian, và trong Lua Automation
+// 	 * của Aegisub cũng xử lí tương tự.
+// 	 * @type {parsedDataFormat.global} */
+// 	const parsedData = { info: {}, styles: {}, events: [], styleCss: {}, lineCss: [] };
+
+// 	// Nếu ko có rawText, trả về Data trống và gửi log lỗi text trống.
+// 	if (!rawText) {
+// 		utils.warn(`${parserLogPrefix} Đã có ai làm gì đâu? Đã làm gì đâu? (cố tình nạp rawText trống?)`);
+// 		return parsedData; 
+// 	};
+
+// 	// Chú ý: parser ko biết trước việc text có các phần chia section hay ko. Sẽ gặp lỗi nếu ko có chia section.
+// 	// Yêu cầu fetcher lọc bớt các file rác (không có [Script Info] hoặc [Events]) trước khi nạp vào parser.
+
+// 	/** Mảng các dòng text của file ASS sau khi tách theo dòng mới.
+// 	 * 
+// 	 * Đặt tên là subtitles để tương ứng với array subtitles trong Lua Automation của Aegisub.
+// 	 * @type {string[]}
+// 	 */
+// 	const subtitles = rawText.split(/\r?\n/);
+
+// 	// fallback nếu file sub ko có info
+// 	parsedData.info.WrapStyle = 0;					// mặc định: smart wrapping, top line is wider
+// 	// Chú ý: wrapStyle đang được khóa trong globalCss, bằng 2
+// 	parsedData.info.PlayResX = 640;					// fallback PlayResX
+// 	parsedData.info.PlayResY = 480;					// fallback PlayResY
+// 	parsedData.info.ScaledBorderAndShadow = false; // mặc định: outline/shadow không scale theo video
+// 	/** Phần hiện tại đang được xử lý trong file ASS, ví dụ [Script Info], [V4+ Styles] hoặc [Events].
+// 	 * @type {string}
+// 	 */
+// 	let currentSection = '';
+
+// 	/** Chỉ dùng LayoutRes của file khi CẢ HAI trục được khai báo hợp lệ. */
+// 	let hasExplicitLayoutResX = false;
+// 	let hasExplicitLayoutResY = false;
+// 	/** Đã gặp heading [V4+ Styles] chưa. Dùng để phát hiện file có [Events] đứng trước. */
+// 	let stylesSectionSeen = false;
+// 	/** Đang ở trong một section [Events] đứng TRƯỚC [V4+ Styles] → bỏ toàn bộ nội dung section đó. */
+// 	let skipEventsSection = false;
+// 	/** Đã cảnh báo section [Events] thiếu dòng Format: chưa (tránh spam mỗi dòng Dialogue). */
+// 	let missingEventFormatWarned = false;
+// 	/** Tham chiếu dòng Dialogue mới nhất (biến cục bộ, không gắn lên parsedData) để ghép dòng bị ngắt (#a2).
+// 	 * @type {parsedDataFormat.event|null}
+// 	 */
+// 	let lastRawDialogue = null;
+
+// 	/** Danh sách tên trường của section styles theo đúng thứ tự trong dòng Format.
+// 	 * @type {string[]}
+// 	 */
+// 	let styleFormat = [];
+// 	/** Danh sách tên trường của section events theo đúng thứ tự trong dòng Format.
+// 	 * @type {string[]}
+// 	 */
+// 	let eventFormat = [];
+// 	// Array vì các key và value theo trật tự trong mỗi dòng, và dòng Format (của cả 2 phần) có trật tự cố định
+
+// 	/** Dòng text sau khi tách ban đầu, đầu vào xử lí thô.
+// 	 * @type {string}
+// 	 */
+// 	let line;
+
+// 	/** [arena.ai] Chốt LayoutRes sau khi đã đọc hết [Script Info], trước khi styleToCss() dùng nó. */
+// 	const finalizeLayoutRes = () => {
+// 		if (!hasExplicitLayoutResX || !hasExplicitLayoutResY) {
+// 			parsedData.info.LayoutResX = parsedData.info.PlayResX;
+// 			parsedData.info.LayoutResY = parsedData.info.PlayResY;
+// 		}
+// 		// Seed sẵn style "Default" bằng FALLBACK trước khi đọc [V4+ Styles] (và cả khi file
+// 		// không có section đó). File có Default thì dòng `Style: Default,...` ghi đè tự nhiên
+// 		// theo last-wins; file không có thì đã sẵn Default để mọi dòng có chỗ dựa.
+// 		// `??=` giữ nguyên bản của file khi finalizeLayoutRes() chạy lần hai ở cuối parser().
+// 		parsedData.styles[DEFAULT_STYLE_NAME] ??= { ...FALLBACK_DEFAULT_STYLE };
+// 		parsedData.styleCss[DEFAULT_STYLE_NAME] ??=
+// 			styleToCss(parsedData.styles[DEFAULT_STYLE_NAME], parsedData.info);
+// 	};
+// 	for (line of subtitles) { // Xét các dòng dữ liệu trong file. line = subtitles[i] (hoặc subs[i]. Subscribe?)
+// 		line = line.trimStart(); // Xóa khoảng trắng ở đầu dòng dữ liệu (ko cần thiết?)
+// 		if (!line || line.startsWith(';')) { continue }; 
+// 		// Nếu line trống (""), hoặc bắt đầu bằng ";" thì bỏ qua. ";" là phần credit của app (trong phần Script Info).
+// 		if (line.startsWith('[') && line.endsWith(']')) {
+// 			const nextSection = line.trim();
+// 			// Style được biên dịch ngay trong loop, nên phải resolve fallback trước Style đầu tiên.
+// 			if (nextSection === '[V4+ Styles]') {
+// 				finalizeLayoutRes();
+// 				stylesSectionSeen = true;
+// 			}
+// 			// File sai chuẩn Aegisub: [Events] đứng trước [V4+ Styles]. Lúc này chưa có style nào
+// 			// để tra và LayoutRes cũng chưa chốt (finalizeLayoutRes chưa chạy), nên mọi dòng đều
+// 			// thiếu styleRef đúng → bỏ cả section thay vì parse ra dữ liệu sai.
+// 			// Section [Events] nằm SAU [V4+ Styles] thì không đụng gì (stylesSectionSeen đã true).
+// 			skipEventsSection = nextSection === '[Events]' && !stylesSectionSeen;
+// 			if (skipEventsSection) {
+// 				utils.warn(`${parserLogPrefix} [Events] đứng trước [V4+ Styles] — bỏ qua section Events này (file không theo chuẩn Aegisub).`);
+// 			}
+// 			if (nextSection === '[Events]') missingEventFormatWarned = false;
+// 			lastRawDialogue = null;
+// 			currentSection = nextSection;
+// 			continue;
+// 		} // Lưu phân đoạn
+// 		/** Cho biết dòng hiện tại là phần nối tiếp của dialogue bị ngắt dòng hay ko (chỉ hỗ trợ phần Event. #a2).
+// 		 * @type {boolean}
+// 		 */
+// 		let isContinuation = currentSection === '[Events]' && 
+// 		                     !line.startsWith('Dialogue:') && 
+// 		                     !line.startsWith('Comment:') && 
+// 		                     !line.startsWith('Format:');
+// 		if (isContinuation) {
+// 			if (lastRawDialogue) {
+// 				parsedData.events.pop(); // Loại bỏ dòng Dialogue bị lỗi, thiếu trường trước đó
+// 				parsedData.lineCss.pop(); // lineCss cùng chỉ số với events → pop theo (1 entry / 1 Dialogue)
+// 				line = lastRawDialogue.raw + '\n' + line; // Ghép dòng lỗi đó với dòng hiện tại
+// 				isContinuation = false; // Đánh dấu đã khôi phục xong để tiếp tục parse phía dưới
+// 			} else continue; 
+// 			// Bỏ qua line trong subtitles này, nếu là dòng rác hoặc dòng comment bị lỗi xuống dòng 
+// 			// (ko có lastRawDialogue mà lại có isContinuation)
+// 		}
+// 		if (!isContinuation) lastRawDialogue = null; // Reset trạng thái nếu đây là dòng chuẩn mới
+// 		if (currentSection === '[Script Info]') {
+// 			// Trong đoạn Script Info, lưu các thông số:
+// 			// 		Title: để hiển thị.
+// 			// 		ScriptType: để soát chuẩn
+// 			// 		WrapStyle: để xử lí phụ đề.
+// 			// 		PlayResX: để xử lí phụ đề.
+// 			// 		PlayResY: để xử lí phụ đề.
+// 			// 		LayoutResX: để xử lí phụ đề. (v3.5.0+)
+// 			// 		LayoutResY: để xử lí phụ đề. (v3.5.0+)
+// 			//		*Chú thích: LayoutRes liên quan xử lí hiệu ứng liên quan đến scaleRes, 
+// 			// 					PlayRes liên quan xử lí vị trí phụ đề.
+// 			// 		ScaledBorderAndShadow: để xử lí phụ đề, liên quan đến LayoutRes và PlayRes.
+// 			// Tuy nhiên, ở đây lưu tất cả dữ liệu.
+// 			const [, key, value] = line.match(/^([^:]+):(.*)$/) || []; 
+// 			// gán bằng Regex: tách thành phần trước và sau dấu ":" thứ nhất
+// 			if (key) {
+// 				const k = key.trim(), v = value.trim();
+// 				// chuẩn hóa NGAY KHI LƯU 4 key quan trọng (thay vì để sau loop)
+// 				// để styleCss.push ở phần [V4+ Styles] chạy đúng ngay từ đầu, không cần re-map cuối file.
+// 				// Chú ý: ở đây layoutResX/Y nếu trống thì sẽ trả về NaN, nhưng khi chạy đoạn [V4+ Styles] ở dưới 
+// 				// (xem đoạn trên) thì sẽ chạy finalizeLayoutRes để bù lại, vẫn hợp lí
+// 				parsedData.info[k] =
+// 					k === 'WrapStyle' ? utils.parseClampedNum(true, v, 0, 0, 3) :
+// 					k === 'PlayResX' ? utils.parseClampedNum(true, v, 640, 1) :
+// 					k === 'PlayResY' ? utils.parseClampedNum(true, v, 480, 1) :
+// 					k === 'LayoutResX' || k === 'LayoutResY' ? utils.parseClampedNum(true, v, NaN, 1) :
+// 					k === 'ScaledBorderAndShadow' ? v === 'yes' :
+// 					v; // key khác: giữ nguyên bản như cũ
+// 				if (k === 'LayoutResX') hasExplicitLayoutResX = Number.isFinite(parsedData.info.LayoutResX);
+// 				if (k === 'LayoutResY') hasExplicitLayoutResY = Number.isFinite(parsedData.info.LayoutResY);
+// 				if (k === 'ScriptType' && v !== 'v4.00+') { // Ko đảm bảo nếu ScriptType trong file ko phải v4.00+
+// 					utils.warn(`${parserLogPrefix} Tin... File chuẩn chưa em? (Extension ko hỗ trợ tốt với ScriptType=${v})`);
+// 				}
+// 			}
+// 		} else if (currentSection === '[V4+ Styles]') {
+// 			// Trong đoạn V4+ Styles, dòng format lưu các key, dòng Style lưu value
+// 			if (line.startsWith('Format:')) {
+// 				// Dòng format, ngăn cách tên các key (ở đây coi là value của array) bởi dấu ","
+// 				styleFormat = line.replace('Format:', '').split(',').map(s => s.trim());
+// 				// Lấy text dòng này, xóa "Format:", tách thành 1 array các value ngăn bởi ",", đổi các value thành value.trim().
+// 				// dòng Format có dạng:
+// 				// Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, ...
+// 				// Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, ...
+// 				// Alignment, MarginL, MarginR, MarginV, Encoding
+// 				// Chú ý: Name của Style đã được Aegisub can thiệp, sẽ ko có dấu "," trong Name. Fontname ko bao giờ có ","
+// 			} else if (line.startsWith('Style:')) {
+// 				// Dòng style lưu các dữ liệu
+// 				/** Tương tự dòng Format, ở đây (dòng các styles) lưu thành mảng các giá trị. */
+// 				const styleValues = line.replace('Style:', '').split(',').map(s => s.trim());
+// 				// Thực tế thì Aegisub lưu liền nhau chứ ko có dấu cách sau phẩy như Format.
+// 				// Nên là dùng map(s => s.trim()) không cần thiết (lắm?).
+//                 const style = {};
+// 				// Mỗi 1 style là 1 obj. (đặt tên để tương đồng với style trong Lua Automation của Aegisub) 
+//                 styleFormat.forEach((styleField, styleIndex) => {
+// 					// Xét với mỗi index (styleIndex)- value (styleField) trong array styleFormat
+//                     let styleValue = styleValues[styleIndex] || '';
+// 					// Đặt biến tạm thời styleValue lấy bằng styleValues[styleIndex] (hoặc trống nếu i vượt quá. Có thể vượt quá à?) 
+//                     style[toCamelCase(styleField,styleField.includes("Font") ? [0, 4] : [0])] = styleValue;
+// 					// Lưu dữ liệu vào style[toLowerCaseFirst(styleField)]. Ở đây key (styleField) được xử lí (theo camelCase)
+// 					// Căn bản là đổi kí tự đầu (trong Format, nó luôn là upper) thành lower/upper
+// 					// Riêng Fontname và Fontsize (chứa "Font") thì đổi kí tự đầu ("F") và thứ 4 ("n", "s")
+// 					// VD: Ở đây gọi style.primaryColour thì ở Aegisub là style.color1 (trong môi trường line là line.styleref.color1)
+//                 });
+// 				// Chú ý: Name của Style có thể bỏ trống ('') và vẫn hợp lệ
+// 				// chuẩn hóa + tạo styleCss ngay khi ghi (đối xứng với events/lineCss)
+// 				// - validateAndNormalizeStyle: fix bug forEach, cho phép name rỗng
+// 				// - trùng tên: last wins (Aegisub ghi đè) → đơn giản là ghi đè key cũ.
+// 				//   Đúng thứ tự libass (lookup_style_strict quét ngược, gặp bản cuối trước).
+// 				if (!validateAndNormalizeStyle(style)) {
+// 					// style không hợp lệ → bỏ qua, không ghi
+// 					utils.log(`${parserLogPrefix} Phát hiện style lỗi, bỏ qua.`,style);
+// 					continue;
+// 				}
+// 				// last-wins cho mọi style, kể cả name=""
+// 				parsedData.styles[style.name] = style;
+// 				parsedData.styleCss[style.name] = styleToCss(style, parsedData.info);
+// 			}
+// 		} else if (currentSection === '[Events]') {
+// 			// Section Events đứng trước [V4+ Styles] → bỏ toàn bộ (Format, Dialogue, Comment,
+// 			// cả dòng nối tiếp). Không set lastRawDialogue, nhờ vậy dòng rác ngay sau cũng không
+// 			// pop mất một dòng hợp lệ nào.
+// 			if (skipEventsSection) continue;
+// 			// Trong đoạn Events, cấu trúc cũng tương tự đoạn Styles.
+// 			if (line.startsWith('Format:')) { // Dòng format.
+// 				eventFormat = line.replace('Format:', '').split(',').map(s => s.trim()).filter(Boolean);
+// 				missingEventFormatWarned = false;
+// 				// Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+// 				// Chú ý: Name = Actor (trong giao diện Aegisub), Name đã đc Aegisub can thiệp, cấm dấu ","
+// 				// Tuy nhiên, Text sẽ có dấu "," tự do.
+//       		} else if (line.startsWith('Dialogue:')) { // Dòng Dialogue. (Sẽ không xét các dòng Comment)
+// 				if (eventFormat.length === 0) {
+// 					if (!missingEventFormatWarned) {
+// 						utils.warn(`${parserLogPrefix} [Events] thiếu dòng Format: — bỏ qua các dòng Dialogue chưa có Format.`);
+// 						missingEventFormatWarned = true;
+// 					}
+// 					continue;
+// 				}
+// 				/** Chuỗi nội dung của dialogue sau khi bỏ qua tiền tố "Dialogue: ".
+// 				 * @type {string}
+// 				 */
+// 				const lineData = line.substring('Dialogue:'.length);
+// 				// Bỏ qua chỗ 'Dialogue: ' đầu line.
+// 				/** Array lưu các giá trị của line (tương tự styleValues ở phần Values). 
+// 				 * 
+// 				 * Nhưng thay vì chạy thẳng .split().map() như styleValues, eventValues tách "từ từ" để giữ nguyên phần Text.
+// 				 * @type {string[]}
+// 				 */
+// 				const eventValues = [];
+// 				/** Lưu vị trí dấu phẩy liền trước để bỏ qua nó */
+// 				let lastCommaPos = 0;
+// 				// i < .length -1, hay chạy từ 0 đến .len -2, tức là chạy tất cả format của Events trừ Text.
+// 				for (let i = 0; i < eventFormat.length - 1; i++) {
+// 					/** Lưu vị trí dấu phẩy mới nhất để tách lấy dữ liệu */
+// 					const latestCommaPos = lineData.indexOf(',', lastCommaPos);
+// 					// Nếu ko có dấu phẩy nào nữa thì thoát (do thiếu dấu phẩy? Ko do Aegisub đã chuẩn hóa)
+// 					if (latestCommaPos === -1) break;
+// 					eventValues.push(lineData.substring(lastCommaPos,latestCommaPos).trim());
+// 					// Thực tế thì Aegisub lưu liền nhau chứ ko có dấu cách sau phẩy như Format.
+// 					// Nên là dùng .trim() không cần thiết (lắm?).
+// 					lastCommaPos = latestCommaPos + 1;
+// 				}
+// 				eventValues.push(lineData.substring(lastCommaPos)); // Phần text.
+// 				/** Object chứa dữ liệu dialogue hiện tại sau khi chuyển đổi key — chính là một phần tử
+// 				 * `parsedDataFormat.event` sẽ được đưa vào `parsedData.events`.
+// 				 * 
+// 				 * Đặt tên `orgline` để tương đồng với Lua Automation trong Aegisub.
+// 				 * @type {parsedDataFormat.event}
+// 				 */
+// 				const orgline = {};
+// 				eventFormat.forEach((eventField, eventIndex) => {
+// 					// Tương tự phần styles, xét với mỗi index (eventIndex) - value (eventField) trong array eventFormat
+// 					/** Đặt biến tạm thời styleValue lấy bằng styleValues[eventIndex] (hoặc trống nếu eventIndex vượt quá. Có thể vượt quá à?) */
+// 					let eventValue = eventValues[eventIndex] || '';
+// 					if (eventField === 'Start' || eventField === 'End') {
+// 						// Nếu là thời gian (định dạng h:mm:ss.cs thì convert)
+// 						orgline[eventField.toLowerCase() + 'Time'] = convertTimeStringToMs(eventValue)
+// 						// Và lưu dưới dạng orgline.startTime/endTime (ở Aegisub là orgline.start_time)
+// 					}
+// 					orgline[toCamelCase(eventField)] = eventValue;
+// 				});
+// 				orgline.raw = line; // Lưu lại chuỗi gốc đề phòng dòng tiếp theo bị ngắt
+// 				// Style không có trong file (gõ sai tên, file thiếu [V4+ Styles]) → quy thẳng về
+// 				// "Default" đã được seed sẵn trong finalizeLayoutRes(). Ghi vào orgline để dữ liệu
+// 				// gửi renderer tự nó đúng, không phải tra lại lúc render.
+// 				if (!Object.hasOwn(parsedData.styles, orgline.style)) {
+// 					utils.warn(`${parserLogPrefix} Style "${orgline.style}" không có trong file, dùng "${DEFAULT_STYLE_NAME}".`, orgline);
+// 					orgline.style = DEFAULT_STYLE_NAME;
+// 				}
+// 				lastRawDialogue = orgline; // Lưu tham chiếu dòng dialogue mới nhất
+// 				// Đẩy orgline vào mảng parsedData.events (mỗi orgline chính là 1 parsedDataFormat.event).
+// 				parsedData.events.push(orgline);
+// 				// base (mục base tag-text) của dòng ghi vào lineCss (cùng chỉ số với events);
+// 				// processLineText() và classify() KHÔNG thay đổi thêm orgline.
+// 				// qua classify() → lineCss[i] = { base, collision, clip } — cần styleRef của dòng
+// 				// (lookup theo orgline.style) để \r biết reset về style nào.
+// 				parsedData.lineCss.push(
+// 					classify(processLineText(doStripTags, orgline.text), styleForLine(orgline, parsedData))
+// 				)
+//     		}
+// 		}
+// 	}
+// 	// Giữ info nhất quán cả khi file không có [V4+ Styles].
+// 	finalizeLayoutRes();
+// 	utils.log(`${parserLogPrefix} Đã xử lí xong.`, parsedData);	
+// 	return parsedData;
+// }

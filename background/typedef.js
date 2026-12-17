@@ -230,8 +230,8 @@
  * @property {Array<parsedDataFormat.baseItem>} base bê nguyên { tags, text } từ đầu vào baseRaw;
  * chỉ thêm { delta?, anim? } khi có tag ghi đè thay đổi nội dung. 
  * @property {parsedDataFormat.lineSubCss} lineSub Ghi các dữ liệu của lineSub. (sẽ ghi clip vào đây).
- * @property {parsedDataFormat.segmentSubCss} segmentSub Ghi các dữ liệu của segmentSub. (chỉ để renderer đọc).
- * @property {Array<parsedDataFormat.clipItem>} clip Dữ liệu của tag clip (xử lí xong sẽ đưa vào lineSub).
+ * @property {parsedDataFormat.segmentSubCss} segmentSub Ghi các dữ liệu của segmentSub trạng thái đầu line. (chỉ để renderer đọc).
+ * @property {Array<parsedDataFormat.clipItem>} clip Dữ liệu của tag clip (có thể khi xử lí xong sẽ đưa vào lineSub).
  */
 /** [Manual edit] Định nghĩa/chú thích baseItem trong lineCss[i].base = Array baseItem 
  * @typedef {object} parsedDataFormat.baseItem Đơn vị trong Array base: 1 cụm tag + 1 đoạn text.
