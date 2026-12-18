@@ -1,5 +1,4 @@
 // v0.1.0 14dec26
-// v0.1.0 14dec26
 // alpha mode
 // Classify — biến base (đầu ra của processLineText, từng mục { tags, text }) thành lineCss[i] đầy đủ
 // xem cấu trúc lineCss[i]
@@ -152,6 +151,7 @@ function applySegmentLevelTransformableTags(tag, context, styleRef) {
 
 	// 1. Xét các array con [name, Array<key>] trong TRANSFORMABLE_NUMERIC_TAGS; theo thứ tự.
 	// to-do: sửa đoạn 1 này
+	// value =-10 trở xuống (-22, -33, v.v.) thì sao? 
 	for (const [name, keys] of TRANSFORMABLE_NUMERIC_TAGS) {
 		// Nếu tag ko đúng name, bỏ qua;
 		if (!tag.startsWith(`\\${name}`)) continue;
