@@ -110,23 +110,7 @@ export function splitTag(tag) {
 	if (!m) return { key: '', value: tag.slice(1) };
 	return { key: m[1], value: m[2] };
 }
-/** [arena.ai] Tách phần tham số của tag màu/alpha thành [hex, after].
- *
- * Giống cách libass (`while (*str == '&' || *str == 'H') ++str; strtoll(..., 16)`) và
- * VSFilter (`CStringW::Trim(L"&H")` + `wcstol(..., 16)`) đọc tham số: bỏ prefix `&`/`H`,
- * chấp nhận `0x`, bỏ khoảng trắng đầu, rồi lấy **dãy chữ số hex đầu tiên**; phần còn lại
- * là rác phía sau (bỏ qua khi parse màu).
- *
- * - `hex === ''` và `after === ''` → tag không có tham số (reset về style).
- * - `hex === ''` và `after !== ''` → có tham số nhưng không có chữ số hex (C parse ra 0).
- * @param {string|undefined} raw Tham số thô của tag (phần sau `\1c`, `\alpha`...).
- * @returns {[string, string]} `[hex, after]`
- */
-function splitColorArg(raw) {
-	const [, hex, after] = /^[&H]*(?:0[xX](?=[0-9a-fA-F]))?\s*([0-9a-fA-F]*)([\s\S]*)$/
-		.exec((raw ?? '').trim());
-	return [hex, after];
-}
+
 /** [arena.ai] Tag số có tiền tố dài hơn phải đứng trước tag tiền tố ngắn hơn (fsc* / fsp trước fs, fr* trước fr). */
 const TRANSFORMABLE_NUMERIC_TAGS = [
 	['fscx', ['--scale-x']], ['fscy', ['--scale-y']],
@@ -164,52 +148,8 @@ function applySegmentLevelTransformableTags(tag, context, styleRef) {
 		}
 		return true;
 	}
-	// 2. Đoạn áp dụng với các tag màu \1c, \2c, \3c, \4c và alpha \1a, \2a, \3a, \4a 
-	// Chú ý: ko nhận \c, \a; 
-	// tag \alpha chỉnh cả 4 --alpha của segment cùng lúc => đoạn sau
-	// khác so với \fad và \fade chỉnh opacity cả line; và khác với opacity (cộng dồn với rgba) của segment
-	const colorAlphaMatch = /^\\([1-4])([ac])(.*)$/.exec(tag);
-	if (colorAlphaMatch) {
-		const channel = utils.parseClampedNum(true, Number(colorAlphaMatch[1]), 1, 1, 4); // kênh 1..4
-		const kind = colorAlphaMatch[2]; // Loại 'c' | 'a'
-		const key = `--${kind=='c' ? 'color' : 'alpha'}${channel}`;
-		const [hex, after] = splitColorArg(colorAlphaMatch[3]);
-		if (hex !== '') {
-			const value = utils.parseAegisubToObject(hex);
-			context[key] = kind == 'c' ?
-				utils.hexObjectToRgbFormat(value) : 
-				utils.hexObjectToAlpha(value.r);
-		} else if (after === '') {
-			// reset kênh đang xét về style (ko đụng kênh còn lại).
-			const resetValue = styleRef.segmentSub?.[key];
-			if (resetValue !== undefined) context[key] = resetValue;
-		} else {
-			// Chỉ trả (màu đen | alpha đục) khi hex trống mà có đoạn đằng sau (vd: \1c&H&ggg; \1cttt):
-			// C parse "ggg" thất bại -> 0, mà AA = 00 và BBGGRR = 000000.
-			context[key] = kind == 'c' ? '0 0 0' : 1;
-		}
-		return true;
-	}
-	// 3. Đoạn áp dụng với tag \alpha: cùng logic đoạn 2 nhưng lặp cả 4 kênh alpha.
-	// Không đụng --colorN (giống libass: chỉ change_alpha(&state->c[i], ...)).
-	const alphaMasterMatch = /^\\alpha(.*)$/.exec(tag);
-	if (alphaMasterMatch) {
-		const [hex, after] = splitColorArg(alphaMasterMatch[1]);
-		/** Giá trị alpha cho cả 4 kênh; null = reset về style (mỗi kênh 1 giá trị riêng). */
-		let value = null;
-		if (hex !== '') value = utils.hexObjectToAlpha(utils.parseAegisubToObject(hex).r);
-		else if (after !== '') value = 1; // \alpha&H&ggg -> C parse ra 0 -> AA = 00 -> đục
-		for (let n = 1; n <= 4; n++) {
-			const key = `--alpha${n}`;
-			if (value !== null) {
-				context[key] = value;
-				continue;
-			}
-			// Reset: \alpha (ko arg) đưa cả 4 kênh về alpha của style.
-			context[key] = styleRef.segmentSub[key];
-		}
-		return true;
-	}
+	
+	
 	// 4. Đoạn áp dụng với tag \fs: value trống = reset; value = áp;
 	// "+value" = nhân (10+value)*10%; "-value" = nhân (10-value)*10% (từ -10 thì coi như "\fs", reset)
 	// " +value" hoặc " -value" = áp trực tiếp
