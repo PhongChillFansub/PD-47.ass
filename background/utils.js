@@ -516,3 +516,39 @@ export function tagMasterAlpha(tag, context) {
 }
 
 /** [Manual edit] Xử lí tag \fsp<value> */
+/** Đọc tham số số của tag: rỗng là reset, số lỗi là 0.
+ * @param {string} raw Phần sau tên tag.
+ * @returns {number|'reset'}
+ */
+function parseTagNumber(raw) {
+	if (raw.trim() === '') return 'reset';
+	const value = Number.parseFloat(raw);
+	return Number.isFinite(value) ? value : 0;
+}
+
+/** Xử lí tag \fsp; 'reset' là tín hiệu tạm, hàm cha phải xử lí.
+ * @param {string} tag Tag raw đơn.
+ * @param {Object<string, number|'reset'>} context
+ * @returns {boolean} true nếu tag thuộc nhóm này.
+ */
+export function tagFsp(tag, context) {
+	const match = /^\\fsp([\s\S]*)$/.exec(tag);
+	if (!match) return false;
+	context['--spacing'] = parseTagNumber(match[1]);
+	return true;
+}
+
+/** Xử lí tag \fscx và \fscy.
+ * Giữ nguyên giá trị âm: phải clamp sau khi nội suy nếu nằm trong \t.
+ * 'reset' là tín hiệu tạm, hàm cha phải xử lí.
+ * @param {string} tag Tag raw đơn.
+ * @param {Object<string, number|'reset'>} context
+ * @returns {boolean} true nếu tag thuộc nhóm này.
+ */
+export function tagFscXY(tag, context) {
+	const match = /^\\fsc([xy])([\s\S]*)$/.exec(tag);
+	if (!match) return false;
+	const key = match[1] === 'x' ? '--scale-x' : '--scale-y';
+	context[key] = parseTagNumber(match[2]);
+	return true;
+}
