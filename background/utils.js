@@ -521,8 +521,24 @@ export function tagMasterAlpha(tag, context) {
  * @returns {number|'reset'}
  */
 function parseTagNumber(raw) {
-	if (raw.trim() === '') return 'reset';
-	const value = Number.parseFloat(raw);
+	let argument = raw;
+	const open = raw.indexOf('(');
+	const close = raw.indexOf(')');
+
+	if (open !== -1 && (close === -1 || open < close)) {
+		// Có ngoặc mở: ưu tiên tham số đầu tiên không rỗng trong ngoặc.
+		// Không có ngoặc đóng thì đọc đến hết chuỗi: "(3" → 3.
+		const inside = raw.slice(open + 1, close === -1 ? undefined : close);
+		// Ngoặc rỗng thì dùng phần trước ngoặc: "2()" → 2, "()" → reset.
+		argument = inside.split(',').find(part => part.trim() !== '') ?? raw.slice(0, open);
+	} else if (close !== -1) {
+		// Chỉ có ngoặc đóng: đọc phần trước nó, ví dụ "3)" → 3, ")" → reset.
+		argument = raw.slice(0, close).split(',').find(part => part.trim() !== '') ?? '';
+	}
+
+	// Không có tham số là reset; có tham số nhưng không đọc được số là 0.
+	if (argument.trim() === '') return 'reset';
+	const value = Number.parseFloat(argument);
 	return Number.isFinite(value) ? value : 0;
 }
 
@@ -552,3 +568,92 @@ export function tagFscXY(tag, context) {
 	context[key] = parseTagNumber(match[2]);
 	return true;
 }
+
+/** Xử lí \fsc: reset cả hai trục, kể cả khi có tham số theo sau.
+ * \fscx và \fscy do tagFscXY xử lí.
+ * @param {string} tag Tag raw đơn.
+ * @param {Object<string, number|'reset'>} context
+ * @returns {boolean}
+ */
+export function tagFsc(tag, context) {
+	if (!/^\\fsc(?![xy])/.test(tag)) return false;
+	context['--scale-x'] = 'reset';
+	context['--scale-y'] = 'reset';
+	return true;
+}
+
+/** Xử lí \blur; giới hạn giá trị thuộc trách nhiệm bước áp dụng/nội suy.
+ * @param {string} tag Tag raw đơn.
+ * @param {Object<string, number|'reset'>} context
+ * @returns {boolean}
+ */
+export function tagBlur(tag, context) {
+	const match = /^\\blur([\s\S]*)$/.exec(tag);
+	if (!match) return false;
+	context['--blur'] = parseTagNumber(match[1]);
+	return true;
+}
+
+/** Xử lí \fax và \fay.
+ * @param {string} tag Tag raw đơn.
+ * @param {Object<string, number|'reset'>} context
+ * @returns {boolean}
+ */
+export function tagFaXY(tag, context) {
+	const match = /^\\fa([xy])([\s\S]*)$/.exec(tag);
+	if (!match) return false;
+	const key = match[1] === 'x' ? '--skew-x' : '--skew-y';
+	context[key] = parseTagNumber(match[2]);
+	return true;
+}
+
+/** Xử lí \frx, \fry, \frz và \fr (bí danh của \frz).
+ * @param {string} tag Tag raw đơn.
+ * @param {Object<string, number|'reset'>} context
+ * @returns {boolean}
+ */
+export function tagFr(tag, context) {
+	const match = /^\\fr([xyz]?)([\s\S]*)$/.exec(tag);
+	if (!match) return false;
+	const axis = match[1] || 'z';
+	context[`--angle-${axis}`] = parseTagNumber(match[2]);
+	return true;
+}
+
+/** Xử lí \bord; giá trị âm được giữ đến bước áp dụng/nội suy.
+ * @param {string} tag Tag raw đơn.
+ * @param {Object<string, number|'reset'>} context
+ * @returns {boolean}
+ */
+export function tagBord(tag, context) {
+	const match = /^\\bord([\s\S]*)$/.exec(tag);
+	if (!match) return false;
+	context['--outline'] = parseTagNumber(match[1]);
+	return true;
+}
+
+/** Xử lí \shad, \xshad và \yshad.
+ * Giữ giá trị thô: \shad cần clamp sau nội suy, còn \xshad/\yshad cho phép âm.
+ * @param {string} tag Tag raw đơn.
+ * @param {Object<string, number|'reset'>} context
+ * @returns {boolean}
+ */
+export function tagShad(tag, context) {
+	const match = /^\\([xy]?)shad([\s\S]*)$/.exec(tag);
+	if (!match) return false;
+	const value = parseTagNumber(match[2]);
+	if (match[1] !== 'y') context['--shadow-x'] = value;
+	if (match[1] !== 'x') context['--shadow-y'] = value;
+	return true;
+}
+
+/**
+ * Renderer: \fscx/\fscy, \bord, \blur và \shad giữ giá trị thô ở đây.
+ * Khi hiển thị, nội suy theo \t trước rồi clamp kết quả về tối thiểu 0;
+ * ngoài \t thì clamp khi áp dụng. Không clamp target trước khi nội suy.
+ * CSS transform scale không tự clamp số âm; cần thực hiện clamp ở renderer
+ * hoặc trong CSS, với điều kiện clamp được áp dụng sau nội suy ở mỗi frame.
+ * \shad clamp cả hai trục, còn \xshad/\yshad được phép âm: bước xử lí
+ * phải giữ thông tin tag gốc để phân biệt. Libass giới hạn blur tối đa 100,
+ * còn xy-VSFilter không giới hạn tối đa ở nhánh xử lí tag; chưa chốt mức tối đa.
+ */
